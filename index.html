@@ -884,7 +884,8 @@ function cuentaEnSaldo(x) {
   if (!f) return true;
   if (x.fecha > f) return true;
   if (x.fecha < f) return false;
-  return !(S.config.saldoIds || []).includes(x.id);
+  // el mismo día del saldo: lo que viene del banco ya estaba dentro; lo que apuntas tú después, no
+  return !x.importado && !(S.config.saldoIds || []).includes(x.id);
 }
 const saldoCuenta = (hasta) => r2(S.movimientos.filter((x) => cuentaEnSaldo(x) && (!hasta || x.fecha <= hasta)).reduce((a, x) => a + (SIGNO[x.tipo] || 0) * x.importe, S.config.saldoInicial));
 
@@ -3429,8 +3430,10 @@ document.addEventListener("click", (e) => {
 const PALABRAS_VACIAS = new Set(["pago", "pagos", "con", "tarjeta", "del", "las", "los", "para", "por", "recibo", "adeudo", "compra", "transferencia", "cargo", "estimada", "estimado", "www", "com", "bill", "mes", "fac", "factura", "cuota", "una", "uno", "sus"]);
 const palabras = (t) => norm(t).split(/[^a-z0-9ñ]+/).filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w) && !/^\d+$/.test(w));
 function parecidoPago(p, x) {
-  if (p.tipo !== x.tipo) return null;
   const dif = p.importe ? Math.abs(x.importe - p.importe) / p.importe : 1;
+  // una transferencia a ahorro/inversión que el banco trae como "gasto" (p. ej. "Transferencia a Luis Miguel…")
+  if (p.tipo !== x.tipo) return (p.tipo === "ahorro" || p.tipo === "inversion") && x.tipo === "gasto" && x.importado && dif <= 0.02
+    && /transf|traspaso|envio|ahorro|inversi|pension|fondo|indexa|vanguard|myinvestor|republic|robo|broker|bolsa/.test(norm(x.concepto)) ? dif + 0.03 : null;
   if (p.activoId && x.activoId && p.activoId === x.activoId && dif <= 0.5) return dif;
   if (dif <= 0.03) return dif;
   const fj = p.key && p.key.startsWith("fijo:") ? S.config.fijos.find((f) => "fijo:" + f.id === p.key) : null;
@@ -3452,6 +3455,7 @@ function candidatosBanco(m, p) {
 function enlazarPago(m, p, x) {
   const viejo = p.hecho && p.movId && p.movId !== x.id ? S.movimientos.find((y) => y.id === p.movId) : null;
   if (viejo && !viejo.importado) S.movimientos = S.movimientos.filter((y) => y.id !== viejo.id);
+  if (x.tipo !== p.tipo) { x.tipo = p.tipo; delete x.categoria; }
   p.hecho = true; p.movId = x.id; p.importe = x.importe; x.pendiente = p.id;
   if (p.activoId && !x.activoId) x.activoId = p.activoId;
   if (x.tipo === "gasto") x.cat = p.cat; else if (p.cat === "futuro") x.cat = "futuro";
@@ -3494,7 +3498,7 @@ function marcarPendienteListo(m, id, importe) {
   let c = candidatosBanco(m, { ...p, importe: imp }), parecidos = true;
   if (!c.length) {   // si ese mes hay movimientos del banco, deja elegir uno a mano
     parecidos = false;
-    c = movsMes(m).filter((x) => x.importado && x.tipo === p.tipo && !pendienteDe(m, x.id))
+    c = movsMes(m).filter((x) => x.importado && (x.tipo === p.tipo || (x.tipo === "gasto" && (p.tipo === "ahorro" || p.tipo === "inversion"))) && !pendienteDe(m, x.id))
       .sort((a, b) => Math.abs(a.importe - imp) - Math.abs(b.importe - imp)).slice(0, 8);
   }
   if (!c.length) return marcarPendiente(m, id, importe);
@@ -3558,22 +3562,24 @@ function hojaCuadrar() {
     <div id="qRes" class="preview" style="margin-bottom:12px">Escribe el saldo que ves en la app del BBVA.</div>
     ${D.antiguos.length ? `<div class="note info"><span class="ico">i</span><span>${D.antiguos.length} ${D.antiguos.length === 1 ? "movimiento es" : "movimientos son"} de antes de tu saldo de partida (${fechaCorta(S.config.fechaSaldo)}) y ya no ${D.antiguos.length === 1 ? "se cuenta" : "se cuentan"}: ese dinero ya estaba dentro del saldo.</span></div>` : ""}
     ${rev ? `<div style="margin-top:6px">${rev}</div>` : `<div class="muted">No he encontrado repetidos ni pagos dudosos.</div>`}
-    <div style="margin-top:18px"><button class="btn gold full" id="qAjustar" disabled>Ajustar la diferencia</button>
-    <div class="muted" style="margin-top:8px">Revisa primero la lista: cuando borres lo que sobra, la diferencia se hará más pequeña. Lo que quede lo apunto como “Ajuste con el banco” y la cuenta queda igual que en tu banco.</div></div>`, () => {
+    <div style="margin-top:18px"><button class="btn gold full" id="qAjustar" disabled>Cuadrar</button>
+    <div class="muted" style="margin-top:8px">Desde hoy la app parte del saldo de tu banco. Todo lo de hoy o anterior ya está dentro de ese saldo, así que aunque lo importes después no volverá a restarse. Sigue contando en el gasto de su mes.</div></div>`, () => {
     const upd = () => {
       const v = parseImporte($("#qBanco").value), ok = !isNaN(v) && $("#qBanco").value.trim() !== "";
       const dif = ok ? r2(v - saldoCuenta()) : 0;
       $$(".sheet .stat")[1].querySelector(".v").textContent = ok ? (dif > 0 ? "+" : dif < 0 ? "−" : "") + eur(Math.abs(dif)) : "—";
       $("#qRes").innerHTML = !ok ? "Escribe el saldo que ves en la app del BBVA." : Math.abs(dif) < 0.01 ? "<b>Cuadra al céntimo.</b> No hay nada que ajustar." : dif < 0 ? `La app cree que tienes <b>${eur(-dif)} más</b> de lo que hay. Suele ser un pago repetido o una transferencia marcada que aún no has hecho.` : `En tu banco hay <b>${eur(dif)} más</b> de lo que calcula la app. Suele ser un ingreso sin apuntar o un pago marcado que aún no ha salido.`;
-      $("#qAjustar").disabled = !ok || Math.abs(dif) < 0.01;
-      $("#qAjustar").textContent = ok && Math.abs(dif) >= 0.01 ? "Ajustar " + (dif > 0 ? "+" : "−") + eur(Math.abs(dif)) : "Ajustar la diferencia";
+      $("#qAjustar").disabled = !ok;
+      $("#qAjustar").textContent = ok ? "Poner mi cuenta en " + eur(v) : "Cuadrar";
     };
     $("#qBanco").addEventListener("input", upd);
     if (S.config.ultimoCuadre) $("#qBanco").placeholder = "Último: " + eur(S.config.ultimoCuadre.saldo) + " el " + fechaCorta(S.config.ultimoCuadre.fecha);
     $("#qAjustar").onclick = () => {
       const v = parseImporte($("#qBanco").value), dif = r2(v - saldoCuenta());
-      if (isNaN(v) || Math.abs(dif) < 0.01) return;
-      S.movimientos.push({ id: uid(), fecha: hoy(), concepto: "Ajuste para cuadrar con el banco", importe: Math.abs(dif), tipo: dif > 0 ? "ajustep" : "ajusten", cat: "ajuste" });
+      if (isNaN(v)) return;
+      // El saldo del banco de hoy pasa a ser el nuevo punto de partida: lo anterior (aunque lo importes después) ya está dentro
+      (S.config.cuadres = S.config.cuadres || []).push({ fecha: hoy(), banco: r2(v), app: saldoCuenta() });
+      fijarSaldo(v);
       S.config.ultimoCuadre = { fecha: hoy(), saldo: r2(v) };
       save(); cerrarHoja(); render(); toast("Cuadrado: tu cuenta queda en " + eur(v));
     };
@@ -3584,7 +3590,7 @@ function renderSaldoMes() {
   const s = saldoCuenta(), mHoy = hoy().slice(0, 7), r = resumenMes(mHoy), tras = r2(s - r.pendienteTotal);
   const uc = S.config.ultimoCuadre;
   el.innerHTML = `<div class="saldo-mes">
-    <button class="saldo-n" data-desglose="cuenta"><span class="lbl">En tu cuenta hoy</span><b class="num">${eur(s)}</b>
+    <button class="saldo-n" data-desglose="cuenta"><span class="lbl">En tu cuenta hoy, ${fechaCorta(hoy())}${ui.mes !== mHoy ? " (es el saldo de hoy, igual en todos los meses)" : ""}</span><b class="num">${eur(s)}</b>
       <span class="muted">${r.pendienteTotal > 0 ? "Tras los pagos pendientes de " + mesNombre(mHoy) + ": <b style='color:" + (tras < 0 ? "var(--crit)" : "var(--text)") + "'>" + eur(tras) + "</b>" : "Sin pagos pendientes este mes"}${uc ? " · Cuadrado con el banco el " + fechaCorta(uc.fecha) : ""}</span></button>
     <button class="btn sm" data-cuadrar="1">Cuadrar con el banco</button></div>`;
 }
