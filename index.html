@@ -883,8 +883,11 @@ function resumenMes(m) {
   const deudas = r2(S.config.fijos.filter((f) => f.deuda).reduce((a, f) => a + f.importe, 0));
   const info = S.meses[m] || {};
   const pendientes = (info.pendientes || []).filter((p) => !p.hecho && !p.omitido);
+  // lo que decidiste "este mes no" baja el objetivo de ahorro/inversión de este mes
+  const omit = (t) => r2((info.pendientes || []).filter((p) => p.omitido && p.tipo === t && p.cat !== "futuro").reduce((a, p) => a + p.importe, 0));
+  const objAhorro = r2(Math.max(0, rep.ahorro - omit("ahorro"))), objInv = r2(Math.max(0, rep.inversion - omit("inversion")));
   const pendienteTotal = r2(pendientes.reduce((a, p) => a + p.importe, 0));
-  return { mes: m, base, rep, otrosIngresos, ingresosProy, ingresos, gastoNec, gastoPer, gastoProy, gastoPrev, usos, apartadoFut, gastos, ahorro, inversion, retiradas, saldoMes,
+  return { mes: m, base, rep, objAhorro, objInv, objTotal: r2(objAhorro + objInv), otrosIngresos, ingresosProy, ingresos, gastoNec, gastoPer, gastoProy, gastoPrev, usos, apartadoFut, gastos, ahorro, inversion, retiradas, saldoMes,
     ahorroNeto: r2(ahorro + inversion - retiradas), deudas, ratioDeuda: base ? deudas / base : 0, presupuestoPersonal: r2(rep.personal + otrosIngresos), necUsado: r2(gastoNec + (rep.futuroOrigen === "necesidades" ? apartadoFut : 0)), perUsado: r2(gastoPer + (rep.futuroOrigen === "personal" ? apartadoFut : 0)),
     pendientes, pendienteTotal, cerrado: !!info.cerrado, nMovs: mv.length };
 }
@@ -987,7 +990,7 @@ function balanceTrabajo() {
   const menos = [], mas = [];
   for (const m of mesesTrabajo()) {
     const r = resumenTrabajo(m);
-    if (r.diferencia == null) continue;
+    if (r.diferencia == null || (r.cobro && r.cobro.auto)) continue;   // cobro sin completar (solo la transferencia): no se compara
     if (r.diferencia < -1) menos.push({ mes: m, importe: -r.diferencia, plus: r.plusPagado === false });
     if (r.diferencia > 1) mas.push({ mes: m, importe: r.diferencia });
   }
@@ -1067,7 +1070,7 @@ function activoInfraponderado() {
 function inversionMensualActual() {
   const p = S.config.perfil;
   if (p.aportacionMensual != null && p.aportacionMensual !== "") return Number(p.aportacionMensual);
-  const meses = [...Array(6)].map((_, i) => addMes(hoy().slice(0, 7), -i)).map(resumenMes).filter((r) => r.nMovs > 0);
+  const meses = [...Array(6)].map((_, i) => addMes(hoy().slice(0, 7), -i)).map(resumenMes).filter((r) => r.base > 0);
   const media = meses.length ? meses.reduce((s, r) => s + r.inversion, 0) / meses.length : 0;
   return r2(media || calcularReparto(S.config.umbral).inversion);
 }
@@ -1176,6 +1179,9 @@ function registrarIngreso(fecha, concepto, importe, silencioso) {
     if (movsMes(m).some((x) => x.tipo === "nomina") && !silencioso && !confirm("Ya hay una nómina en " + mesLabel(m) + ". ¿Sumar esta también al reparto del mes?")) return null;
     mov = { id: uid(), fecha, concepto, importe, tipo: "nomina", cat: "ingreso" };
     S.movimientos.push(mov); rehacerMes(m);
+    // la nómina de este mes paga el trabajo del mes anterior: se apunta como su cobro si aún no lo tiene
+    const mt = addMes(m, -1);
+    if (S.trabajo && !S.trabajo.cobros[mt] && S.trabajo.dias.some((dd) => dd.fecha.slice(0, 7) === mt)) S.trabajo.cobros[mt] = { transferencia: importe, efectivo: 0, plus: 0, plusDentro: false, fecha, movId: mov.id, auto: true };
     const rep = calcularReparto(resumenMes(m).base);
     toast("Repartido: " + eur(rep.necesidades) + " necesidades, " + eur(rep.ahorroTotal) + " ahorro");
   } else {
@@ -1263,6 +1269,7 @@ function avisos(m) {
   const viejas = cart.items.filter((x) => x.aportado > 0 && x.a.clase !== "Liquidez" && x.a.modo !== "cotiza" && (!x.last || (Date.now() - fechaDate(x.last.fecha)) / 864e5 > 40));
   if (viejas.length) out.push({ n: "info", t: "Actualiza el valor de " + viejas.map((x) => x.a.nombre).join(", ") + ".", go: "patrimonio" });
   if (cart.liquidez < c.fondoObjetivo) out.push({ n: "info", t: "Fondo de emergencia al " + pct(Math.max(0, cart.liquidez) / c.fondoObjetivo, 0) + ": faltan " + eur(c.fondoObjetivo - cart.liquidez) + ".", go: "patrimonio" });
+  for (const [k, cb] of Object.entries(S.trabajo.cobros || {})) if (cb.auto && k >= addMes(hoy().slice(0, 7), -2)) out.push({ n: "info", t: "La nómina de " + mesNombre(addMes(k, 1)) + " (" + eur(cb.transferencia) + ") cuenta como cobro de " + mesNombre(k) + ". Añade el efectivo y el gasoil si los hubo y guarda el cobro.", go: "trabajo" });
   out.push(...avisosFuturos(), ...avisosCategorias(m), ...avisosFiscales());
   const orden = { crit: 0, warn: 1, info: 2, good: 3 };
   return out.sort((a, b) => orden[a.n] - orden[b.n]);
@@ -1307,7 +1314,7 @@ function disciplina() {
   const mHoy = hoy().slice(0, 7), meses = [...Array(6)].map((_, i) => addMes(mHoy, i - 5));
   const filas = meses.map((m) => {
     const r = resumenMes(m), t = resumenTrabajo(m), actual = m === mHoy;
-    const ahorro = !r.base ? null : r.ahorroNeto >= r.rep.ahorroTotal * 0.98 ? true : actual ? null : false;
+    const ahorro = !r.base ? null : r.ahorroNeto >= r.objTotal * 0.98 ? true : actual ? null : false;
     const presu = !r.base ? null : r.perUsado <= r.presupuestoPersonal + 0.5 ? true : false;
     const trabajo = t.dias.length || t.cobro ? (t.errores === 0) : (actual ? null : null);
     return { m, ahorro, presu, trabajo };
@@ -1379,7 +1386,7 @@ function planAhorro() {
   let ini = conNomina[0]; if (mesesEntre(ini, mHoy) > 11) ini = addMes(mHoy, -11);
   const meses = []; for (let m = ini; m <= mHoy; m = addMes(m, 1)) meses.push(m);
   let p = 0, rr = 0; const plan = [], real = [];
-  for (const m of meses) { const x = resumenMes(m); p += x.rep.ahorroTotal; rr += x.ahorroNeto; plan.push(r2(p)); real.push(r2(rr)); }
+  for (const m of meses) { const x = resumenMes(m); p += x.objTotal; rr += x.ahorroNeto; plan.push(r2(p)); real.push(r2(rr)); }
   return { meses, plan, real, dif: r2(rr - p) };
 }
 
@@ -1485,13 +1492,13 @@ function renderInicio() {
   $("#heroEvo").innerHTML = hist.length >= 2 ? lineChart("heroEvo", { labels: hist.map(mesCorto), tipLabels: hist.map(mesLabel), series: [{ name: "Patrimonio", color: "var(--brass)", values: hist.map((k) => S.historico[k].total), area: true }], h: 130, endLabels: false, zero: false, label: "Evolución del patrimonio" }) : "";
   const dsc = disciplina(), fila = (k, lbl) => `<div class="lbl">${lbl}</div><div class="dots">${dsc.filas.map((f) => `<i class="${f[k] === true ? "ok" : f[k] === false ? "no" : "na"}" title="${mesLabel(f.m)}"></i>`).join("")}</div>`;
   const msg = dsc.rAhorro >= 3 ? "Constancia de acero. Sigue así." : dsc.rAhorro >= 1 ? "Vas construyendo la racha. No la sueltes." : "Este mes puede ser el primero de una gran racha.";
-  $("#iDisc").innerHTML = `<div class="racha">${dsc.rAhorro} ${dsc.rAhorro === 1 ? "mes" : "meses"} seguidos cumpliendo tu ahorro</div><div class="sub" style="margin-bottom:16px">${msg}${dsc.ytd > 0 ? ` Este año ya has apartado <b class="num" style="color:var(--text)">${eur0(dsc.ytd)}</b>.` : ""}</div>
+  $("#iDisc").innerHTML = `<div class="racha">${dsc.rAhorro} ${dsc.rAhorro === 1 ? "mes seguido" : "meses seguidos"} cumpliendo tu ahorro</div><div class="sub" style="margin-bottom:16px">${msg}${dsc.ytd > 0 ? ` Este año ya has apartado <b class="num" style="color:var(--text)">${eur0(dsc.ytd)}</b>.` : ""}</div>
     <div class="disc">${fila("ahorro", "Ahorro cumplido")}${fila("presu", "Dentro del presupuesto")}${fila("trabajo", "Trabajo registrado")}<div></div><div class="dots-x">${dsc.filas.map((f) => `<span>${mesCorto(f.m).slice(0, 1).toUpperCase()}</span>`).join("")}</div></div>`;
 
   const m = hoy().slice(0, 7), r = resumenMes(m);
   $("#iMesT").textContent = "En " + mesNombre(m);
   const libre = r2(r.presupuestoPersonal - r.perUsado);
-  $("#iMes").innerHTML = r.base || r.nMovs ? `<div class="stats">${stat("Ingresado", eur(r.ingresos))}${stat("Gastado", eur(r.gastos))}${stat("Ahorrado e invertido", eur(r.ahorroNeto), r.rep.ahorroTotal ? "de " + eur(r.rep.ahorroTotal) : "")}${stat("Libre para ti", eur(libre), r.presupuestoPersonal ? "de " + eur(r.presupuestoPersonal) : "")}</div>`
+  $("#iMes").innerHTML = r.base || r.nMovs ? `<div class="stats">${stat("Ingresado", eur(r.ingresos))}${stat("Gastado", eur(r.gastos))}${stat("Ahorrado e invertido", eur(r.ahorroNeto), r.objTotal ? "de " + eur(r.objTotal) : "")}${stat("Libre para ti", eur(libre), r.presupuestoPersonal ? "de " + eur(r.presupuestoPersonal) : "")}</div>`
     : `<div class="sub">Aún no hay movimientos este mes. Empieza registrando tu nómina.</div><button class="btn sm" data-go="mes" style="margin-top:12px">Registrar nómina</button>`;
 
   const av = avisos(m);
@@ -1518,7 +1525,7 @@ function renderMes() {
   const sobra = r2(r.saldoMes - r.pendienteTotal), cart = calcCartera();
   $("#cierreInfo").innerHTML = !r.base ? "Registra la nómina para poder cerrar el mes." : r.cerrado ? "Este mes ya está cerrado."
     : sobra >= 0 ? `Si cierras ahora te sobran <b class="num">${eur(sobra)}</b>, que irán ${cart.liquidez < S.config.fondoObjetivo ? "al fondo de emergencia" : "a la inversión que más lo necesite"}.`
-    : `Si cierras ahora te faltan <b class="num">${eur(-sobra)}</b>, que saldrían del fondo de emergencia.`;
+    : `Contando lo que falta por pagar, este mes sale <b class="num">${eur(-sobra)}</b> más de lo que ha entrado (incluye lo que has pasado a ahorro e inversión). Si lo cubres con tus ahorros, se verá al importar el banco.`;
   $("#cerrarBtn").disabled = !r.base || r.cerrado;
   pintarHojaBtns();
 }
@@ -1526,17 +1533,17 @@ function renderReparto(r) {
   const el = $("#reparto");
   if (!r.base) { el.innerHTML = `<div class="sub">Cuando registres la nómina verás aquí cómo se reparte.</div>`; return; }
   const vals = CATS.map((c) => ({ ...c, val: r.rep[c.k] })).filter((c) => c.val > 0);
-  el.innerHTML = `<div class="sub" style="margin-bottom:12px">Nómina de <b class="num" style="color:var(--text)">${eur(r.base)}</b>${r.base >= S.config.umbral ? ", con ahorro fijo de " + eur0(S.config.ahorroFijo) : ", por debajo de " + eur0(S.config.umbral) + ": ahorro ajustado"}.</div>
+  el.innerHTML = `<div class="sub" style="margin-bottom:12px">Nómina de <b class="num" style="color:var(--text)">${eur(r.base)}</b>${S.config.repartoModo === "porcentajes" ? ", repartida con tus porcentajes (" + numTxt(S.config.necesidadesPct * 100) + " % necesidades, " + numTxt(S.config.ahorroMinPct * 100) + " % ahorro + aportaciones fijas)" : r.base >= S.config.umbral ? ", con ahorro fijo de " + eur0(S.config.ahorroFijo) : ", por debajo de " + eur0(S.config.umbral) + ": ahorro ajustado"}.</div>
     <div class="compo" style="margin:0 0 14px;height:8px">${vals.map((c) => `<span style="flex:${c.val};background:${col(c.v)}" data-tip="${c.n}: ${eur(c.val)}"></span>`).join("")}</div>
     <div class="compo-leg">${vals.map((c) => `<div><span class="sw" style="background:${col(c.v)}"></span>${c.n}<b>${eur(c.val)}</b></div>`).join("")}</div>
-    ${r.rep.futuro > 0 ? `<div class="muted" style="margin-top:12px">${r.rep.futuroOrigen === "necesidades" ? `De necesidades: ${eur(r.rep.necFijos)} en pagos fijos, ${eur(r.rep.futuro)} para apartar a gastos previstos y <b style="color:${r.rep.necLibre < 0 ? "var(--crit)" : "var(--text)"}">${eur(r.rep.necLibre)}</b> para el resto (comida, gasoil…).` : `De tu dinero personal salen ${eur(r.rep.futuro)} para gastos previstos.`}</div>` : ""}
+    ${r.rep.futuro > 0 ? `<div class="muted" style="margin-top:12px">${r.rep.futuroOrigen === "necesidades" ? `De necesidades: ${eur(r.rep.necFijos)} en pagos fijos, ${eur(r.rep.futuro)} para apartar a gastos previstos${((S.meses[r.mes] || {}).pendientes || []).some((p) => p.key === "aho:futuros" && p.omitido) ? " (este mes no)" : ""} y <b style="color:${r.rep.necLibre < 0 ? "var(--crit)" : "var(--text)"}">${eur(r.rep.necLibre)}</b> para el resto (comida, gasoil…).` : `De tu dinero personal salen ${eur(r.rep.futuro)} para gastos previstos.`}</div>` : ""}
     ${r.rep.items.length ? `<div class="muted" style="margin-top:12px">El ahorro va a: ${r.rep.items.map((i) => esc(i.nombre) + " (" + eur(i.importe) + ")").join(", ")}.</div>` : ""}`;
 }
 function renderMeters(r) {
   const el = $("#meters");
   if (!r.base && !r.nMovs) { el.innerHTML = `<div class="sub">Sin datos este mes.</div>`; return; }
   el.innerHTML = meter("Necesidades", r.necUsado, r.rep.necesidades, col("--c1"), { gasto: true }) + meter("Personal", r.perUsado, r.presupuestoPersonal, col("--c2"), { gasto: true })
-    + meter("Ahorro", r2(r.ahorro - r.retiradas), r.rep.ahorro, col("--c3")) + meter("Inversión", r.inversion, r.rep.inversion, col("--c4"))
+    + meter("Ahorro", r2(r.ahorro - r.retiradas), r.objAhorro, col("--c3")) + meter("Inversión", r.inversion, r.objInv, col("--c4"))
     + (r.apartadoFut ? `<div class="muted" style="margin-top:6px">${r.rep.futuroOrigen === "necesidades" ? "Necesidades" : "Personal"} incluye ${eur(r.apartadoFut)} apartados para gastos previstos.</div>` : "")
     + (r.gastoPrev ? `<div class="muted" style="margin-top:6px">Gastos previstos pagados este mes: ${eur(r.gastoPrev)}, con lo que tenías apartado. No cuentan en tu presupuesto.</div>` : "")
     + (r.gastoProy || r.ingresosProy ? `<div class="muted" style="margin-top:6px">Proyectos este mes: ${eur(r.gastoProy)} gastados${r.ingresosProy ? ", " + eur(r.ingresosProy) + " ingresados" : ""}.</div>` : "");
@@ -1600,7 +1607,7 @@ function renderRitmo() {
   const g = ritmoGasto(ui.mes), el = $("#ritmo");
   if (!g.presu) { el.innerHTML = `<div class="sub">Registra la nómina para ver si gastas a buen ritmo.</div>`; return; }
   const v = !g.hoyD ? "" : Math.abs(g.dif) < 5 ? `<div class="verdict good">Vas <b>justo a tu ritmo</b>.</div>` : g.dif < 0 ? `<div class="verdict good">Vas <b>${eur0(-g.dif)} por debajo</b> de tu ritmo. Bien hecho.</div>` : `<div class="verdict bad">Vas <b>${eur0(g.dif)} por encima</b> de tu ritmo. Frena un poco estos días.</div>`;
-  el.innerHTML = v + lineChart("ritmo", { labels: [...Array(g.D)].map((_, i) => String(i + 1)), tipLabels: [...Array(g.D)].map((_, i) => "Día " + (i + 1)), series: [{ name: "Ritmo ideal", color: "var(--text-2)", values: g.ideal, dash: true }, { name: "Gastado", color: "var(--c2)", values: g.real, area: true }], refs: [{ y: g.presu, label: "Presupuesto" }], maxLabels: 6, label: "Gasto acumulado del mes frente al ritmo ideal" })
+  el.innerHTML = v + lineChart("ritmo", { labels: [...Array(g.D)].map((_, i) => String(i + 1)), tipLabels: [...Array(g.D)].map((_, i) => "Día " + (i + 1)), series: [{ name: "Ritmo ideal", color: "var(--text-2)", values: g.ideal, dash: true, noLabel: true }, { name: "Gastado", color: "var(--c2)", values: g.real, area: true }], refs: [{ y: g.presu, label: "Presupuesto" }], maxLabels: 6, label: "Gasto acumulado del mes frente al ritmo ideal" })
     + `<div class="muted">El ritmo ideal cuenta tus gastos fijos al principio y reparte el resto a partes iguales durante el mes.</div>`;
 }
 function renderPlanAhorro() {
@@ -1612,7 +1619,7 @@ function renderPlanAhorro() {
 function renderHist() {
   const vals = [...Array(6)].map((_, i) => addMes(ui.mes, i - 5)).map((m) => { const r = resumenMes(m); return { lbl: mesCorto(m), v: r.ahorroNeto, tip: mesLabel(m) + ": " + eur(r.ahorroNeto), cur: m === ui.mes }; });
   $("#hist").innerHTML = vals.every((x) => x.v === 0) ? `<div class="sub">Aún no hay ahorro registrado.</div>`
-    : barras(vals, { color: "var(--c3)", ref: S.config.ahorroFijo, label: "Ahorro e inversión neta por mes" }) + `<div class="muted">La línea dorada marca tu objetivo de ${eur0(S.config.ahorroFijo)} al mes.</div>`;
+    : (() => { const obj = resumenMes(ui.mes).rep.ahorroTotal || calcularReparto(nominaReferencia()).ahorroTotal; return barras(vals, { color: "var(--c3)", ref: obj, label: "Ahorro e inversión neta por mes" }) + `<div class="muted">La línea dorada marca tu objetivo de ${eur0(obj)} al mes (ahorro + inversión de tu reparto). Lo que sacas de tus ahorros se resta.</div>`; })();
 }
 
 /* --- Trabajo --- */
@@ -1719,7 +1726,7 @@ function previewCobro() {
 function guardarCobro() {
   const m = ui.mes, c = leerCobro();
   if (!c.transferencia && !c.efectivo && !c.plus) return toast("Escribe lo que has cobrado");
-  const cb = { ...(S.trabajo.cobros[m] || {}), ...c };
+  const cb = { ...(S.trabajo.cobros[m] || {}), ...c }; delete cb.auto;
   S.trabajo.cobros[m] = cb;
   if ($("#cNomina").checked && c.transferencia > 0) {
     const fecha = c.fecha || hoy(), ex = cb.movId && S.movimientos.find((x) => x.id === cb.movId);
@@ -1786,8 +1793,8 @@ function renderPatrimonio() {
     return `<div class="asset">
       <div class="asset-h"><b>${esc(a.nombre)}</b><span class="v">${eur(x.valor)}</span></div>
       <div class="muted">${esc(a.clase)}${cot ? " · " + esc(a.ticker || "sin ticker") + (a.cotizacion && a.cotizacion.precio ? " · " + numTxt(a.cotizacion.precio) + " " + esc(a.cotizacion.moneda || "") + " el " + fechaCorta(a.cotizacion.fecha.slice(0, 10)) : "") : x.last ? " · valor del " + fechaCorta(x.last.fecha) : " · sin valor actualizado"}</div>
-      <div class="kv"><div>Aportado<strong>${eur(x.aportado)}</strong></div><div>Ganancia<strong>${sEur(x.ganancia)}</strong>${x.aportado ? sPct(x.pct) : ""}</div><div>Al año<strong>${x.tir != null ? sPct(x.tir) : "—"}</strong></div></div>
-      ${(() => { const sa = x.sinValorar ? null : serieActivo(x); if (!sa) return `<div class="muted" style="margin-bottom:8px">La gráfica de evolución aparecerá cuando actualices su valor.</div>`; return lineChart("act-" + a.id, { labels: sa.labels, tipLabels: sa.tip, series: [{ name: "Aportado", color: "var(--text-2)", values: sa.aportado, dash: true }, { name: "Valor", color: x.ganancia >= 0 ? "var(--brass)" : "var(--crit)", values: sa.valor, area: true }], h: 150, endLabels: false, zero: false, maxLabels: 5, label: "Evolución de " + a.nombre }) + `<div style="height:10px"></div>`; })()}
+      ${a.clase === "Liquidez" ? `<div class="muted" style="margin:6px 0 10px">Cuenta de ahorro: su valor es tu saldo. Suma lo que le pasas y resta lo que sacas desde la última vez que pusiste el saldo.</div>` : `<div class="kv"><div>Aportado<strong>${eur(x.aportado)}</strong></div><div>Ganancia<strong>${sEur(x.ganancia)}</strong>${x.aportado ? sPct(x.pct) : ""}</div><div>Al año<strong>${x.tir != null ? sPct(x.tir) : "—"}</strong></div></div>`}
+      ${(() => { const sa = x.sinValorar ? null : serieActivo(x); if (!sa) return `<div class="muted" style="margin-bottom:8px">La gráfica de evolución aparecerá cuando actualices su valor.</div>`; return lineChart("act-" + a.id, { labels: sa.labels, tipLabels: sa.tip, series: [...(a.clase === "Liquidez" ? [] : [{ name: "Aportado", color: "var(--text-2)", values: sa.aportado, dash: true }]), { name: a.clase === "Liquidez" ? "Saldo" : "Valor", color: x.ganancia >= 0 ? "var(--brass)" : "var(--crit)", values: sa.valor, area: true }], h: 150, endLabels: false, zero: false, maxLabels: 5, label: "Evolución de " + a.nombre }) + `<div style="height:10px"></div>`; })()}
       ${cot ? `<div class="kv" style="margin-top:0"><div>Títulos<strong>${numTxt(x.titulos)}</strong></div><div>Precio medio<strong>${x.precioMedio ? numTxt(r2(x.precioMedio)) : "—"}</strong></div><div></div></div>
         <div class="btns"><button class="btn sm" data-op="${a.id}" data-optipo="compra">Compra</button><button class="btn sm" data-op="${a.id}" data-optipo="venta">Venta</button>${SYNC.on ? "" : `<button class="btn sm" data-precio="${a.id}">Precio a mano</button>`}</div>`
         : `<div class="inline"><input data-valin="${a.id}" inputmode="decimal" placeholder="Valor de hoy (€)"><button class="btn sm" data-valok="${a.id}">Actualizar valor</button></div>`}
@@ -2467,7 +2474,7 @@ function analisisLocal() {
     L.push("Nómina de " + eur(r.base) + (r.otrosIngresos ? " y " + eur(r.otrosIngresos) + " de otros ingresos" : "") + ".");
     L.push("Necesidades: " + eur(r.necUsado) + " de " + eur(r.rep.necesidades) + (r.necUsado > r.rep.necesidades ? ", te pasas " + eur(r.necUsado - r.rep.necesidades) : "") + ".");
     L.push("Personal: " + eur(r.perUsado) + " de " + eur(r.presupuestoPersonal) + (r.perUsado > r.presupuestoPersonal ? ", te pasas " + eur(r.perUsado - r.presupuestoPersonal) : ", te quedan " + eur(r.presupuestoPersonal - r.perUsado)) + ".");
-    L.push("Ahorro e inversión: " + eur(r.ahorroNeto) + " de " + eur(r.rep.ahorroTotal) + ".");
+    L.push("Ahorro e inversión: " + eur(r.ahorroNeto) + " de " + eur(r.objTotal) + ".");
   } else L.push("Aún no has registrado la nómina de este mes.");
   L.push("Inversiones: " + eur(c.invValor) + (c.invAportado ? ", ganancia " + sEur(c.invGanancia) + " (" + sPct(c.invGanancia / c.invAportado) + ")" : "") + (c.tir != null ? ", " + sPct(c.tir) + " al año" : "") + ".");
   L.push("Fondo de emergencia: " + eur(c.liquidez) + " de " + eur(cfg.fondoObjetivo) + ".");
@@ -2479,7 +2486,7 @@ function analisisLocal() {
   const acc = [];
   if (bt.neto < -1) acc.push("Revisa con la empresa las diferencias de cobro (" + sEur(bt.neto) + "): es dinero sin riesgo.");
   if (r.base && r.perUsado > r.presupuestoPersonal) acc.push("Fija un tope semanal de " + eur(r.presupuestoPersonal / 4.3) + " para tus gastos personales.");
-  if (r.base && r.ahorroNeto < r.rep.ahorroTotal) acc.push("Haz las transferencias de ahorro nada más cobrar.");
+  if (r.base && r.ahorroNeto < r.objTotal) acc.push("Haz las transferencias de ahorro nada más cobrar.");
   if (c.liquidez < cfg.fondoObjetivo) acc.push("Sigue llenando el fondo de emergencia: faltan " + eur(cfg.fondoObjetivo - c.liquidez) + ".");
   if (pj.escenarios[1].cobertura < 1) acc.push("Para tu jubilación, sube la inversión mensual hacia " + eur0(pj.escenarios[1].cuota) + " cuando puedas.");
   { const P = planFuturos(); if (P.faltaEsteMes > 0) acc.push("Aparta " + eur0(P.faltaEsteMes) + " para tus gastos previstos (" + P.pend.slice(0, 2).map((f) => f.nombre).join(", ") + ")."); }
@@ -2641,7 +2648,7 @@ function gastoPorCategoria(m) {
   return out;
 }
 function mediaCategorias(m, n = 3) {
-  const meses = [...Array(n)].map((_, i) => addMes(m, -(i + 1))).filter((k) => movsMes(k).some((x) => x.tipo === "gasto"));
+  const meses = [...Array(n)].map((_, i) => addMes(m, -(i + 1))).filter((k) => movsMes(k).some((x) => x.tipo === "nomina") && movsMes(k).filter((x) => x.tipo === "gasto").length >= 5);   // solo meses completos de verdad
   const out = {};
   if (!meses.length) return { media: out, meses: 0 };
   for (const k of meses) for (const [c, v] of Object.entries(gastoPorCategoria(k))) out[c] = (out[c] || 0) + v;
@@ -2651,7 +2658,7 @@ function mediaCategorias(m, n = 3) {
 const FV10 = (() => { const r = 0.06 / 12; return (Math.pow(1 + r, 120) - 1) / r; })();   // 100 €/mes durante 10 años al 6 %
 function fugas(m) {
   const g = gastoPorCategoria(m), { media, meses } = mediaCategorias(m);
-  if (!meses) return [];
+  if (meses < 2) return [];   // con un solo mes de historia la "media" no es fiable
   const [y, mo] = m.split("-").map(Number), D = new Date(y, mo, 0).getDate();
   const avance = m === hoy().slice(0, 7) ? Math.max(0.25, Number(hoy().slice(8, 10)) / D) : 1;
   return Object.entries(g).filter(([c]) => !["vivienda", "prestamos", "suministros", "salud"].includes(c))
@@ -2660,8 +2667,11 @@ function fugas(m) {
 }
 function suscripciones() {
   const ini = addMes(hoy().slice(0, 7), -1) + "-01", vistos = {};
-  for (const x of S.movimientos) if (x.tipo === "gasto" && x.fecha >= ini && catDe(x) === "suscripciones") { const k = norm(x.concepto).trim(); vistos[k] = { n: x.concepto, v: x.importe }; }
-  for (const f of S.config.fijos) if (clasificar(f.nombre) === "suscripciones") vistos[norm(f.nombre).trim()] = { n: f.nombre, v: f.importe };
+  // un comercio = una suscripción (el importe más reciente); los fijos que ya cuadran con un cargo no se repiten
+  const clave = (t) => norm(String(t).split(" · ")[0]).replace(/[^a-z ]/g, " ").replace(/\b(www|com|bill|pago|con|tarjeta|subscr|sub|compra|de)\b/g, " ").trim().split(/\s+/)[0] || norm(t);
+  for (const x of [...S.movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha))) if (x.tipo === "gasto" && x.fecha >= ini && catDe(x) === "suscripciones" && !/recarga|prepago/.test(norm(x.concepto))) vistos[clave(x.concepto)] = { n: String(x.concepto).split(" · ")[0], v: x.importe };
+  const alias = { icloud: "apple", chatgpt: "openai", claude: "anthropic" };
+  for (const f of S.config.fijos) if (clasificar(f.nombre) === "suscripciones") { const k = clave(f.nombre); if (!vistos[k] && !vistos[alias[k]]) vistos[k] = { n: f.nombre, v: f.importe }; }
   const lista = Object.values(vistos), mes = r2(lista.reduce((s, x) => s + x.v, 0));
   return { lista, mes, anio: r2(mes * 12) };
 }
@@ -2687,7 +2697,7 @@ function renderCategorias() {
   el.innerHTML = `<ul class="rows">${filas.map(([c, v]) => {
     const cat = categoria(c), med = media[c], lim = pres[c] || 0, over = lim && v > lim;
     const ref = med * avance;
-    const cmp = meses && med ? (v > ref * 1.1 ? `<span style="color:var(--warn)">▲ ${eur0(v - ref)} más que tu media${txtA}</span>` : v < ref * 0.9 ? `<span style="color:var(--good)">▼ ${eur0(ref - v)} menos que tu media${txtA}</span>` : "En tu media" + txtA) : "";
+    const cmp = meses >= 2 && med && Math.abs(v - ref) >= Math.max(15, ref * 0.2) ? (v > ref ? `<span style="color:var(--warn)">▲ ${eur0(v - ref)} más que tu media${txtA}</span>` : v < ref ? `<span style="color:var(--good)">▼ ${eur0(ref - v)} menos que tu media${txtA}</span>` : "En tu media" + txtA) : "";
     return `<li class="rowi click" data-cat="${c}" style="display:block"><div style="display:flex;justify-content:space-between;gap:10px;margin-bottom:7px"><b style="font-weight:500">${esc(cat.n)}</b><span class="num a">${eur(v)}${lim ? ` <span class="muted">/ ${eur0(lim)}</span>` : ""}</span></div>
       <div class="track"><div class="fill" style="width:${(v / max) * 100}%;background:${over ? "var(--crit)" : cat.g === "necesidades" ? "var(--c1)" : "var(--c2)"}"></div>${lim ? `<div class="tick" style="left:calc(${(lim / max) * 100}% - 1px)"></div>` : ""}</div>
       ${cmp ? `<div class="meter-f">${cmp}</div>` : ""}</li>`;
@@ -2790,6 +2800,20 @@ function aFecha(v) {
   return null;
 }
 const aImporte = (v) => typeof v === "number" ? v : parseImporte(String(v || "").replace(/[−–]/g, "-").replace(/[^\d,.\-]/g, ""));
+/* Concepto legible: sin números de tarjeta/recibo y sin repetir lo mismo dos veces */
+function limpiarConcepto(partes) {
+  const out = [];
+  for (let p of partes) {
+    const cta = p.trim().match(/^\d{4}-\d{4}-\d{2}-\d{6,}$/);
+    if (cta) { if (!out.some((q) => q.includes("…"))) out.push("cuenta …" + cta[0].slice(-4)); continue; }
+    p = p.replace(/\bCIF\s+\S+/gi, " ").replace(/\b\d{10,}\b/g, " ").replace(/\bN\s+(?=\S)/, "").replace(/adeudo n[ºo°]\s*/i, "").replace(/\s{2,}/g, " ").trim();
+    if (!p || /^(pago con tarjeta|otros|\d[\d\s-]*)$/i.test(p)) continue;
+    const n = norm(p);
+    if (out.some((q) => norm(q).includes(n) || n.includes(norm(q)))) { const i = out.findIndex((q) => n.includes(norm(q))); if (i >= 0 && n.length > norm(out[i]).length * 1.8) out[i] = p; continue; }
+    out.push(p);
+  }
+  return out.join(" · ") || partes.find((p) => p && p.trim()) || "Movimiento";
+}
 function interpretarExtracto(filas) {
   let hi = -1, cF = -1, cI = -1, cC = [], cCargo = -1, cAbono = -1, cS = -1, cFB = -1;
   for (let i = 0; i < Math.min(40, filas.length) && hi < 0; i++) {
@@ -2812,7 +2836,7 @@ function interpretarExtracto(filas) {
     const fecha = aFecha(f[cF]); if (!fecha) continue;
     let imp = cI >= 0 ? aImporte(f[cI]) : (aImporte(f[cAbono]) || 0) - Math.abs(aImporte(f[cCargo]) || 0);
     if (!isFinite(imp) || !imp) continue;
-    const concepto = [...new Set(cC.map((k) => String(f[k] ?? "").trim()).filter(Boolean))].join(" · ") || "Movimiento";
+    const concepto = limpiarConcepto(cC.map((k) => String(f[k] ?? "")));
     const disp = cS >= 0 ? aImporte(f[cS]) : NaN;
     const fb = cFB >= 0 ? aFecha(f[cFB]) : null;
     out.push({ fecha, fechaBanco: fb && fb !== fecha ? fb : undefined, importe: r2(imp), concepto, disp: isFinite(disp) ? r2(disp) : null, orden: out.length });
@@ -2985,6 +3009,16 @@ function avisosFiscales() {
 
 /* ---------- CALENDARIO DE JORNADAS ---------- */
 const COLOR_DIA = { normal: "var(--brass)", viernes: "var(--brass-2)", intA: "var(--c3)", intB: "var(--c3)", sabado: "var(--c4)", sabadoExtra: "var(--c4)", libre: "var(--muted)", ajuste: "var(--c1)" };
+/* Festivos nacionales (España): no se marcan como días sin registrar */
+function esFestivo(f) {
+  const [y] = f.split("-").map(Number), md = f.slice(5);
+  if (["01-01", "01-06", "05-01", "08-15", "10-12", "11-01", "12-06", "12-08", "12-25"].includes(md)) return true;
+  // Viernes Santo (Pascua - 2 días)
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, mm = Math.floor((a + 11 * h + 19 * l) / 433);
+  const mes = Math.floor((h + l - 7 * mm + 90) / 25), dia = (h + l - 7 * mm + 33 * mes + 19) % 32;
+  const vs = new Date(y, mes - 1, dia - 2);
+  return fechaISO(vs) === f;
+}
 function renderCalendario() {
   const el = $("#calendario"); if (!el) return;
   const m = ui.mes, [y, mo] = m.split("-").map(Number), D = new Date(y, mo, 0).getDate(), primero = (new Date(y, mo - 1, 1).getDay() + 6) % 7;
@@ -2993,7 +3027,7 @@ function renderCalendario() {
   const primeraJornada = S.trabajo.dias.map((x) => x.fecha).sort()[0] || "9999";
   for (let i = 0; i < primero; i++) celdas += `<div></div>`;
   for (let d = 1; d <= D; d++) {
-    const f = m + "-" + String(d).padStart(2, "0"), dia = porFecha[f], w = new Date(y, mo - 1, d).getDay(), pasado = f < hoy(), laborable = w >= 1 && w <= 5;
+    const f = m + "-" + String(d).padStart(2, "0"), dia = porFecha[f], w = new Date(y, mo - 1, d).getDay(), pasado = f < hoy(), laborable = w >= 1 && w <= 5 && !esFestivo(f);
     const falta = !dia && pasado && laborable && f >= primeraJornada; if (falta) faltan++;
     const c = dia ? calcDia(dia) : null, err = dia && estadoDia(dia);
     celdas += `<button class="cal-d ${f === hoy() ? "hoy" : ""} ${falta ? "falta" : ""}" data-caldia="${f}" data-tip="${dia ? TIPOS_DIA[dia.tipo].lbl + ": " + eur(c.total) : falta ? "Sin registrar" : ""}">
@@ -3220,7 +3254,7 @@ function renderFuturos() {
   // historia de meses anteriores (plan guardado frente a lo apartado)
   const hist = [];
   for (let m = addMes(mHoy, -6); m < mHoy; m = addMes(m, 1)) { const plan = (S.meses[m] || {}).futuro || 0, real = apartadoFutMes(m); if (plan > 0 || real > 0) hist.push({ m, plan, real }); }
-  const filasT = hist.map((h) => `<tr><td>${mesCorto(h.m)} ${h.m.slice(0, 4)}</td><td>${eur0(h.real)}${h.plan ? ` <span class="muted">de ${eur0(h.plan)}</span>` : ""}</td><td>${h.real >= h.plan - 0.5 ? `<span class="st good"><i>✓</i> Cumplido</span>` : `<span style="color:var(--warn)">Faltaron ${eur0(h.plan - h.real)}</span>`}</td><td></td></tr>`).join("")
+  const filasT = hist.map((h) => `<tr><td>${mesCorto(h.m)} ${h.m.slice(0, 4)}</td><td>${eur0(h.real)}${h.plan ? ` <span class="muted">de ${eur0(h.plan)}</span>` : ""}</td><td>${h.real >= h.plan - 0.5 ? `<span class="st good"><i>✓</i> Cumplido</span>` : ((S.meses[h.m] || {}).pendientes || []).some((p) => p.key === "aho:futuros" && p.omitido) ? `<span class="muted">Saltado ("este mes no")</span>` : `<span style="color:var(--warn)">Faltaron ${eur0(h.plan - h.real)}</span>`}</td><td></td></tr>`).join("")
     + P.filas.map((x) => {
       const actual = x.m === mHoy;
       const para = x.partes.map((p) => esc(p.f.nombre) + " " + eur0(p.a)).join(" · ");
@@ -3493,7 +3527,7 @@ function enlazarPago(m, p, x) {
   if (viejo && !viejo.importado) S.movimientos = S.movimientos.filter((y) => y.id !== viejo.id);
   if (x.tipo !== p.tipo) { x.tipo = p.tipo; delete x.categoria; }
   p.hecho = true; p.movId = x.id; p.importe = x.importe; x.pendiente = p.id;
-  if (p.activoId && !x.activoId) x.activoId = p.activoId;
+  if (p.activoId && (p.tipo === "ahorro" || p.tipo === "inversion")) x.activoId = p.activoId;
   if (x.tipo === "gasto") x.cat = p.cat; else if (p.cat === "futuro") x.cat = "futuro";
   // aprende cómo llama el banco a este pago para reconocerlo solo los próximos meses
   const fj = p.key && p.key.startsWith("fijo:") ? S.config.fijos.find((f) => "fijo:" + f.id === p.key) : null;
