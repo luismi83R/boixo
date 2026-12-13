@@ -1219,8 +1219,8 @@ function cerrarMes(m) {
     if (!confirm("Te sobran " + eur(sobra) + ". ¿Pasarlos a " + (aFondo ? "tu fondo de emergencia (" + nom + ")" : nom) + "?")) return;
     S.movimientos.push({ id: uid(), fecha, concepto: "Sobrante de " + mesLabel(m), importe: sobra, tipo: aFondo ? "ahorro" : "inversion", cat: aFondo ? "ahorro" : "inversion", activoId: destino });
   } else if (sobra < 0) {
-    if (!confirm("Te faltan " + eur(-sobra) + ". Se apuntará como dinero sacado del fondo de emergencia. ¿Continuar?")) return;
-    S.movimientos.push({ id: uid(), fecha, concepto: "Déficit de " + mesLabel(m), importe: -sobra, tipo: "retirada", cat: "retirada", activoId: "resto" });
+    // no se inventa ningún movimiento: si pasaste dinero de tus ahorros, entrará al importar el banco
+    if (!confirm("Este mes has gastado " + eur(-sobra) + " más de lo que entró. Si lo cubriste con dinero de tus ahorros, aparecerá al importar el banco. ¿Cerrar el mes?")) return;
   }
   const infoC = S.meses[m] || (S.meses[m] = { pendientes: [] }); infoC.futuro = futMes(m); infoC.cerrado = true;
   save(); render(); toast("Mes cerrado");
@@ -2777,7 +2777,7 @@ function aFecha(v) {
 }
 const aImporte = (v) => typeof v === "number" ? v : parseImporte(String(v || "").replace(/[−–]/g, "-").replace(/[^\d,.\-]/g, ""));
 function interpretarExtracto(filas) {
-  let hi = -1, cF = -1, cI = -1, cC = [], cCargo = -1, cAbono = -1;
+  let hi = -1, cF = -1, cI = -1, cC = [], cCargo = -1, cAbono = -1, cS = -1;
   for (let i = 0; i < Math.min(40, filas.length) && hi < 0; i++) {
     const f = (filas[i] || []).map((x) => norm(x).trim());
     const fecha = f.findIndex((x) => x === "fecha" || x === "fecha operacion" || x === "fecha de operacion" || x === "f. operacion");
@@ -2786,6 +2786,7 @@ function interpretarExtracto(filas) {
     const cargo = f.findIndex((x) => /cargo|debe|gasto/.test(x)), abono = f.findIndex((x) => /abono|haber|ingreso/.test(x));
     if (fechaAlt >= 0 && (imp >= 0 || (cargo >= 0 && abono >= 0))) {
       hi = i; cF = fechaAlt; cI = imp; cCargo = cargo; cAbono = abono;
+      cS = f.findIndex((x) => /^disponible|^saldo/.test(x));
       cC = f.map((x, k) => /concepto|descrip|movimiento|detalle|observ|beneficiario|comercio/.test(x) ? k : -1).filter((k) => k >= 0);
     }
   }
@@ -2796,7 +2797,8 @@ function interpretarExtracto(filas) {
     let imp = cI >= 0 ? aImporte(f[cI]) : (aImporte(f[cAbono]) || 0) - Math.abs(aImporte(f[cCargo]) || 0);
     if (!isFinite(imp) || !imp) continue;
     const concepto = [...new Set(cC.map((k) => String(f[k] ?? "").trim()).filter(Boolean))].join(" · ") || "Movimiento";
-    out.push({ fecha, importe: r2(imp), concepto });
+    const disp = cS >= 0 ? aImporte(f[cS]) : NaN;
+    out.push({ fecha, importe: r2(imp), concepto, disp: isFinite(disp) ? r2(disp) : null, orden: out.length });
   }
   return out;
 }
@@ -2805,12 +2807,13 @@ function proponerMovimiento(r) {
   const inv = S.cartera.activos.find((a) => a.clase !== "Liquidez" && norm(a.nombre).trim().length > 3 && t.includes(norm(a.nombre).trim()));
   let p;
   if (r.importe < 0) {
-    if (/trade republic|traspaso a |transferencia a .*ahorro|cuenta ahorro/.test(t)) p = { tipo: "ahorro", activoId: "resto" };
+    if (/trade republic|traspaso a |transferencia a .*ahorro|cuenta ahorro|entre cuentas personales|ente cuentas personales/.test(t)) p = { tipo: "ahorro", activoId: "resto" };
+    else if (/cajero|efectivo/.test(t)) p = { tipo: "gasto", categoria: "efectivo", cat: categoria("efectivo").g };
     else if (inv || /myinvestor|indexa|finizens|inbestme|vanguard|plan de pensiones|roboadvisor|fondo de inversion/.test(t)) p = { tipo: "inversion", activoId: (inv || S.cartera.activos.find((a) => a.clase !== "Liquidez" && a.modo !== "cotiza") || {}).id };
     else { const c = clasificar(r.concepto); p = { tipo: "gasto", categoria: c, cat: categoria(c).g }; }
   } else {
     if (/nomina|haberes|abono de nomina/.test(t)) p = { tipo: "nomina" };
-    else if (/trade republic|traspaso de |devolucion ahorro/.test(t)) p = { tipo: "retirada", activoId: "resto" };
+    else if (/trade republic|traspaso de |devolucion ahorro|entre cuentas personales|ente cuentas personales/.test(t)) p = { tipo: "retirada", activoId: "resto" };
     else p = { tipo: "ingreso", cat: "personal" };
   }
   const dup = S.movimientos.some((x) => x.fecha === r.fecha && Math.abs(x.importe - imp) < 0.01);
@@ -2835,7 +2838,16 @@ function hojaImportar() {
         else if (/\.xls$/i.test(f.name)) throw new Error("Ese formato (.xls) es antiguo: descárgalo como .xlsx o .csv");
         else { let txt = new TextDecoder("utf-8").decode(buf); if (txt.includes("�")) txt = new TextDecoder("windows-1252").decode(buf); filas = leerCsv(txt); }
         const d = $("#iDesde").value || "0000";
-        ui.importar = interpretarExtracto(filas).filter((r) => r.fecha >= d).map(proponerMovimiento).sort((a, b) => a.fecha.localeCompare(b.fecha));
+        const todas = interpretarExtracto(filas);
+        // saldo del banco tras el último movimiento del archivo (BBVA lo pone en la primera fila de la fecha más reciente)
+        const conSaldo = todas.filter((r) => r.disp != null);
+        if (conSaldo.length) {
+          const fMax = conSaldo.reduce((a, r) => r.fecha > a ? r.fecha : a, "");
+          const delDia = conSaldo.filter((r) => r.fecha === fMax);
+          const desc = todas.length > 1 && todas[0].fecha >= todas[todas.length - 1].fecha;
+          ui.importarSaldo = { fecha: fMax, saldo: (desc ? delDia[0] : delDia[delDia.length - 1]).disp };
+        } else ui.importarSaldo = null;
+        ui.importar = todas.filter((r) => r.fecha >= d).map(proponerMovimiento).sort((a, b) => a.fecha.localeCompare(b.fecha));
         pintarImportar();
       } catch (err) { $("#iRes").innerHTML = `<div class="note crit"><span class="ico">!</span><span>${esc(err.message || "No se pudo leer el archivo")}</span></div>`; }
       e.target.value = "";
@@ -2860,7 +2872,11 @@ function aplicarImportacion() {
   const L = (ui.importar || []).filter((x) => x.usar); let n = 0, enlazados = 0;
   for (const x of L) {
     const m = x.fecha.slice(0, 7);
-    if (x.tipo === "nomina") { registrarIngreso(x.fecha, "Nómina · " + x.concepto, x.importe, true); n++; continue; }
+    if (x.tipo === "nomina") {
+      registrarIngreso(x.fecha, "Nómina · " + x.concepto, x.importe, true);
+      const nm = [...S.movimientos].reverse().find((y) => y.tipo === "nomina" && y.fecha === x.fecha && Math.abs(y.importe - x.importe) < 0.01); if (nm) nm.importado = true;
+      n++; continue;
+    }
     const mv = { id: uid(), fecha: x.fecha, concepto: x.concepto, importe: x.importe, tipo: x.tipo, cat: x.tipo === "gasto" ? categoria(x.categoria).g : x.tipo === "ingreso" ? "personal" : x.tipo, importado: true };
     if (x.tipo === "gasto") mv.categoria = x.categoria;
     if (x.activoId && (x.tipo === "ahorro" || x.tipo === "inversion" || x.tipo === "retirada")) mv.activoId = x.activoId;
@@ -2873,7 +2889,8 @@ function aplicarImportacion() {
     }
     S.movimientos.push(mv); n++;
   }
-  ui.importar = null; save(); cerrarHoja(); render();
+  const bs = ui.importarSaldo; ui.importar = null; ui.importarSaldo = null; save(); cerrarHoja(); render();
+  if (bs) setTimeout(() => comprobarConBanco(bs), 400);
   toast("Importados " + n + " movimientos" + (enlazados ? " (" + enlazados + " pagos del mes marcados)" : ""));
 }
 
@@ -3548,7 +3565,7 @@ function diagnosticoCuenta() {
   const manuales = cuentan.filter((x) => !x.importado && !vistos.has(x.id) && ["gasto", "ahorro", "inversion", "retirada", "ingreso"].includes(x.tipo) && x.fecha <= hoyF && (!ultImp || x.fecha <= ultImp || x.tipo === "ahorro" || x.tipo === "inversion") && (ultImp || x.pendiente));
   return { antiguos, futuros, rep, manuales, ultImp, efecto };
 }
-function hojaCuadrar() {
+function hojaCuadrar(bs) {
   const app = saldoCuenta(), D = diagnosticoCuenta();
   const filaM = (x, extra) => `<li class="rowi click" data-editmov="${x.id}"><div class="t"><b>${esc(x.concepto)}</b><span>${fechaCorta(x.fecha)} · ${TIPO_TXT[x.tipo]}${x.importado ? " · del banco" : " · a mano"}${extra || ""}</span></div><span class="a">${(SIGNO[x.tipo] || 0) > 0 ? "+" : "−"}${eur(x.importe)}</span></li>`;
   const sec = (t, desc, html) => `<h3 style="margin:18px 0 4px">${t}</h3><div class="muted" style="margin-bottom:4px">${desc}</div><ul class="rows">${html}</ul>`;
@@ -3573,6 +3590,7 @@ function hojaCuadrar() {
       $("#qAjustar").textContent = ok ? "Poner mi cuenta en " + eur(v) : "Cuadrar";
     };
     $("#qBanco").addEventListener("input", upd);
+    if (bs) { $("#qBanco").value = numTxt(bs.saldo); upd(); $("#qRes").insertAdjacentHTML("afterbegin", "Según tu extracto, el " + fechaCorta(bs.fecha) + " tenías <b>" + eur(bs.saldo) + "</b>. "); }
     if (S.config.ultimoCuadre) $("#qBanco").placeholder = "Último: " + eur(S.config.ultimoCuadre.saldo) + " el " + fechaCorta(S.config.ultimoCuadre.fecha);
     $("#qAjustar").onclick = () => {
       const v = parseImporte($("#qBanco").value), dif = r2(v - saldoCuenta());
@@ -3612,6 +3630,13 @@ document.addEventListener("click", (ev) => {
   save(); render();
   toast(p.omitido ? p.concepto + ": este mes no" : p.concepto + ": vuelve a la lista");
 }, true);
+
+/* ---------- 15h. COMPROBAR CON EL SALDO DEL BANCO AL IMPORTAR ---------- */
+function comprobarConBanco(bs) {
+  const app = saldoCuenta(bs.fecha), dif = r2(bs.saldo - app);
+  if (Math.abs(dif) < 0.01) { S.config.ultimoCuadre = { fecha: bs.fecha, saldo: bs.saldo }; save(); render(); return toast("✓ Cuadra con tu banco al céntimo: " + eur(bs.saldo)); }
+  hojaCuadrar(bs);
+}
 
 /* ---------- 16. TOOLTIP ---------- */
 const tip = $("#tip");
