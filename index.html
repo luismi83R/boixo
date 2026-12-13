@@ -849,8 +849,8 @@ function calcularReparto(base, c = S.config, fut = 0) {
   return { base, necesidades: nec, personal, ahorro: r2(A - inversion), inversion, ahorroTotal: A, items, futuro, futuroFalta: r2(Math.max(0, fut - futuro)), futuroOrigen: origen,
     necFijos, necLibre: r2(nec - necFijos - (origen === "necesidades" ? futuro : 0)) };
 }
-const SIGNO = { nomina: 1, ingreso: 1, gasto: -1, ahorro: -1, inversion: -1, retirada: 1, traspaso: 0, uso: 1, ajustep: 1, ajusten: -1 };
-const TIPO_TXT = { nomina: "Nómina", ingreso: "Ingreso", gasto: "Gasto", ahorro: "A ahorro", inversion: "Inversión", retirada: "Sacado de ahorro", traspaso: "Traspaso", uso: "Usado de lo apartado", ajustep: "Ajuste con el banco", ajusten: "Ajuste con el banco" };
+const SIGNO = { nomina: 1, ingreso: 1, gasto: -1, ahorro: -1, inversion: -1, retirada: 1, traspaso: 0, uso: 1, ajustep: 1, ajusten: -1, devolucion: 1 };
+const TIPO_TXT = { nomina: "Nómina", ingreso: "Ingreso", gasto: "Gasto", ahorro: "A ahorro", inversion: "Inversión", retirada: "Sacado de ahorro", traspaso: "Traspaso", uso: "Usado de lo apartado", ajustep: "Ajuste con el banco", ajusten: "Ajuste con el banco", devolucion: "Devolución" };
 const movsMes = (m) => S.movimientos.filter((x) => x.fecha.slice(0, 7) === m);
 /* Lo que sacas de tus ahorros ANTES de cobrar la nómina cubre el mes anterior, no el nuevo */
 const fechaNomina = (m) => movsMes(m).filter((x) => x.tipo === "nomina").map((x) => x.fecha).sort()[0] || null;
@@ -868,10 +868,12 @@ function resumenMes(m) {
   const rep = calcularReparto(base, S.config, futMes(m));
   const otrosIngresos = sum((x) => x.tipo === "ingreso" && x.cat !== "proyecto");
   const ingresosProy = sum((x) => x.tipo === "ingreso" && x.cat === "proyecto");
-  const gastoNec = sum((x) => x.tipo === "gasto" && x.cat === "necesidades");
+  // devoluciones (reembolsos, Bizum que te devuelven…): restan del gasto, no son ingresos
+  const devNec = sum((x) => x.tipo === "devolucion" && x.cat === "necesidades"), devPer = sum((x) => x.tipo === "devolucion" && x.cat !== "necesidades");
+  const gastoNec = r2(sum((x) => x.tipo === "gasto" && x.cat === "necesidades") - devNec);
   const gastoProy = sum((x) => x.tipo === "gasto" && x.cat === "proyecto");
   const gastoPrev = sum((x) => x.tipo === "gasto" && x.cat === "previsto");
-  const gastoPer = sum((x) => x.tipo === "gasto" && x.cat !== "necesidades" && x.cat !== "proyecto" && x.cat !== "previsto");
+  const gastoPer = r2(sum((x) => x.tipo === "gasto" && x.cat !== "necesidades" && x.cat !== "proyecto" && x.cat !== "previsto") - devPer);
   const usos = sum((x) => x.tipo === "uso");
   const apartadoFut = sum((x) => x.tipo === "ahorro" && x.cat === "futuro");
   const ahorro = sum((x) => x.tipo === "ahorro" && x.cat !== "futuro"), inversion = sum((x) => x.tipo === "inversion"), retiradas = r2(S.movimientos.filter((x) => x.tipo === "retirada" && x.fecha.slice(0, 7) >= addMes(m, -1) && x.fecha.slice(0, 7) <= addMes(m, 1) && mesDeRetirada(x) === m).reduce((a, x) => a + x.importe, 0));
@@ -887,15 +889,16 @@ function resumenMes(m) {
     pendientes, pendienteTotal, cerrado: !!info.cerrado, nMovs: mv.length };
 }
 /* Lo que ya estaba en el banco cuando pusiste el saldo de partida no se vuelve a contar */
+const fechaCuenta = (x) => x.fechaBanco || x.fecha;   // el día que el banco lo apunta (puede ser después de la compra)
 function cuentaEnSaldo(x) {
-  const f = S.config.fechaSaldo;
+  const f = S.config.fechaSaldo, fx = fechaCuenta(x);
   if (!f) return true;
-  if (x.fecha > f) return true;
-  if (x.fecha < f) return false;
+  if (fx > f) return true;
+  if (fx < f) return false;
   // el mismo día del saldo: lo que viene del banco ya estaba dentro; lo que apuntas tú después, no
   return !x.importado && !(S.config.saldoIds || []).includes(x.id);
 }
-const saldoCuenta = (hasta) => r2(S.movimientos.filter((x) => cuentaEnSaldo(x) && (!hasta || x.fecha <= hasta)).reduce((a, x) => a + (SIGNO[x.tipo] || 0) * x.importe, S.config.saldoInicial));
+const saldoCuenta = (hasta) => r2(S.movimientos.filter((x) => cuentaEnSaldo(x) && (!hasta || fechaCuenta(x) <= hasta)).reduce((a, x) => a + (SIGNO[x.tipo] || 0) * x.importe, S.config.saldoInicial));
 
 function rehacerMes(m) {
   const base = r2(movsMes(m).filter((x) => x.tipo === "nomina").reduce((a, x) => a + x.importe, 0));
@@ -1357,12 +1360,12 @@ function ritmoGasto(m) {
   const [y, mo] = m.split("-").map(Number), D = new Date(y, mo, 0).getDate();
   const r = resumenMes(m), presu = r2(r.rep.necesidades + r.presupuestoPersonal);
   const fijos = r2(S.config.fijos.reduce((s, f) => s + f.importe, 0));
-  const gastos = movsMes(m).filter((x) => x.tipo === "gasto" && x.cat !== "proyecto" && x.cat !== "previsto");
+  const gastos = movsMes(m).filter((x) => (x.tipo === "gasto" || x.tipo === "devolucion") && x.cat !== "proyecto" && x.cat !== "previsto");
   const hoyD = m === hoy().slice(0, 7) ? Number(hoy().slice(8, 10)) : m < hoy().slice(0, 7) ? D : 0;
   const real = [], ideal = [];
   let acc = 0;
   for (let d = 1; d <= D; d++) {
-    acc += gastos.filter((x) => Number(x.fecha.slice(8, 10)) === d).reduce((s, x) => s + x.importe, 0);
+    acc += gastos.filter((x) => Number(x.fecha.slice(8, 10)) === d).reduce((s, x) => s + (x.tipo === "devolucion" ? -x.importe : x.importe), 0);
     real.push(d <= hoyD ? r2(acc) : null);
     ideal.push(r2(Math.min(presu, fijos) + Math.max(0, presu - fijos) * d / D));
   }
@@ -2634,7 +2637,7 @@ function clasificar(concepto) {
 const catDe = (mv) => mv.categoria || clasificar(mv.concepto);
 function gastoPorCategoria(m) {
   const out = {};
-  for (const x of movsMes(m)) if (x.tipo === "gasto" && x.cat !== "proyecto" && x.cat !== "previsto") { const c = catDe(x); out[c] = r2((out[c] || 0) + x.importe); }
+  for (const x of movsMes(m)) if ((x.tipo === "gasto" || x.tipo === "devolucion") && x.cat !== "proyecto" && x.cat !== "previsto") { const c = catDe(x); out[c] = r2((out[c] || 0) + (x.tipo === "devolucion" ? -x.importe : x.importe)); }
   return out;
 }
 function mediaCategorias(m, n = 3) {
@@ -2708,13 +2711,16 @@ function hojaEditarMov(id) {
   abrirHoja(`<h2>Editar movimiento</h2>
     <div class="field"><label>Concepto</label><input id="eCon" value="${esc(x.concepto)}"></div>
     <div class="row"><div><label>Fecha</label><input type="date" id="eFecha" value="${x.fecha}"></div><div><label>Importe (€)</label><input id="eImp" inputmode="decimal" value="${numTxt(x.importe)}"></div></div>
-    ${x.tipo === "gasto" && x.cat !== "proyecto" && x.cat !== "previsto" ? `<div class="field"><label>Categoría</label><select id="eCat">${optsCategorias(catDe(x))}</select></div>` : `<div class="muted" style="margin-bottom:12px">${TIPO_TXT[x.tipo]}${etiquetaMov(x) ? " · " + esc(etiquetaMov(x)) : ""}</div>`}
+    ${x.tipo === "ingreso" || x.tipo === "devolucion" ? `<div class="field"><label>¿Qué es?</label><select id="eDev"><option value="ingreso" ${x.tipo === "ingreso" ? "selected" : ""}>Un ingreso (dinero nuevo)</option><option value="devolucion" ${x.tipo === "devolucion" ? "selected" : ""}>Una devolución: me devuelven un gasto</option></select></div>` : ""}
+    ${(x.tipo === "gasto" || x.tipo === "devolucion" || x.tipo === "ingreso") && x.cat !== "proyecto" && x.cat !== "previsto" ? `<div class="field" id="eCatW" ${x.tipo === "ingreso" ? 'style="display:none"' : ""}><label>Categoría${x.tipo === "gasto" ? "" : " del gasto que te devuelven"}</label><select id="eCat">${optsCategorias(catDe(x))}</select></div>` : `<div class="muted" style="margin-bottom:12px">${TIPO_TXT[x.tipo]}${etiquetaMov(x) ? " · " + esc(etiquetaMov(x)) : ""}</div>`}
     <div class="btns"><button class="btn gold" id="eOk" style="flex:1">Guardar</button><button class="btn danger" id="eDel">Borrar</button></div>`, () => {
+    if ($("#eDev")) $("#eDev").onchange = () => { $("#eCatW").style.display = $("#eDev").value === "devolucion" ? "" : "none"; };
     $("#eOk").onclick = () => {
       const imp = optNum($("#eImp").value); if (!(imp > 0)) return toast("Importe no válido");
       const mOld = x.fecha.slice(0, 7);
       x.concepto = $("#eCon").value.trim() || x.concepto; x.fecha = $("#eFecha").value || x.fecha; x.importe = r2(imp);
-      if ($("#eCat")) { x.categoria = $("#eCat").value; x.cat = categoria(x.categoria).g; }
+      if ($("#eDev")) { x.tipo = $("#eDev").value; if (x.tipo === "ingreso") { x.cat = "personal"; delete x.categoria; } }
+      if ($("#eCat") && x.tipo !== "ingreso") { x.categoria = $("#eCat").value; x.cat = categoria(x.categoria).g; }
       if (x.tipo === "nomina") { rehacerMes(mOld); rehacerMes(x.fecha.slice(0, 7)); }
       save(); cerrarHoja(); render(); toast("Movimiento guardado");
     };
@@ -2785,7 +2791,7 @@ function aFecha(v) {
 }
 const aImporte = (v) => typeof v === "number" ? v : parseImporte(String(v || "").replace(/[−–]/g, "-").replace(/[^\d,.\-]/g, ""));
 function interpretarExtracto(filas) {
-  let hi = -1, cF = -1, cI = -1, cC = [], cCargo = -1, cAbono = -1, cS = -1;
+  let hi = -1, cF = -1, cI = -1, cC = [], cCargo = -1, cAbono = -1, cS = -1, cFB = -1;
   for (let i = 0; i < Math.min(40, filas.length) && hi < 0; i++) {
     const f = (filas[i] || []).map((x) => norm(x).trim());
     const fecha = f.findIndex((x) => x === "fecha" || x === "fecha operacion" || x === "fecha de operacion" || x === "f. operacion");
@@ -2793,7 +2799,9 @@ function interpretarExtracto(filas) {
     const imp = f.findIndex((x) => /^importe|^cantidad|^amount|^importe \(/.test(x));
     const cargo = f.findIndex((x) => /cargo|debe|gasto/.test(x)), abono = f.findIndex((x) => /abono|haber|ingreso/.test(x));
     if (fechaAlt >= 0 && (imp >= 0 || (cargo >= 0 && abono >= 0))) {
-      hi = i; cF = fechaAlt; cI = imp; cCargo = cargo; cAbono = abono;
+      const valor = f.findIndex((x) => /^f(echa)?\.? ?(de )?valor/.test(x));
+      hi = i; cF = valor >= 0 && fecha >= 0 && valor !== fecha ? valor : fechaAlt; cI = imp; cCargo = cargo; cAbono = abono;
+      cFB = valor >= 0 && fecha >= 0 && valor !== fecha ? fecha : -1;
       cS = f.findIndex((x) => /^disponible|^saldo/.test(x));
       cC = f.map((x, k) => /concepto|descrip|movimiento|detalle|observ|beneficiario|comercio/.test(x) ? k : -1).filter((k) => k >= 0);
     }
@@ -2806,7 +2814,8 @@ function interpretarExtracto(filas) {
     if (!isFinite(imp) || !imp) continue;
     const concepto = [...new Set(cC.map((k) => String(f[k] ?? "").trim()).filter(Boolean))].join(" · ") || "Movimiento";
     const disp = cS >= 0 ? aImporte(f[cS]) : NaN;
-    out.push({ fecha, importe: r2(imp), concepto, disp: isFinite(disp) ? r2(disp) : null, orden: out.length });
+    const fb = cFB >= 0 ? aFecha(f[cFB]) : null;
+    out.push({ fecha, fechaBanco: fb && fb !== fecha ? fb : undefined, importe: r2(imp), concepto, disp: isFinite(disp) ? r2(disp) : null, orden: out.length });
   }
   return out;
 }
@@ -2821,10 +2830,11 @@ function proponerMovimiento(r) {
     else { const c = clasificar(r.concepto); p = { tipo: "gasto", categoria: c, cat: categoria(c).g }; }
   } else {
     if (/nomina|haberes|abono de nomina/.test(t)) p = { tipo: "nomina" };
+    else if (/pago con tarjeta|devolucion compra|abono compra|reembolso/.test(t)) { const c = clasificar(r.concepto); p = { tipo: "devolucion", categoria: c, cat: categoria(c).g }; }
     else if (/trade republic|traspaso de |devolucion ahorro|entre cuentas personales|ente cuentas personales/.test(t)) p = { tipo: "retirada", activoId: "resto" };
     else p = { tipo: "ingreso", cat: "personal" };
   }
-  const dup = S.movimientos.some((x) => x.fecha === r.fecha && Math.abs(x.importe - imp) < 0.01);
+  const dup = S.movimientos.some((x) => Math.abs(x.importe - imp) < 0.01 && (x.fecha === r.fecha || (r.fechaBanco && (x.fechaBanco || x.fecha) === r.fechaBanco)));
   return { ...r, importe: imp, ...p, dup, usar: !dup };
 }
 function hojaImportar() {
@@ -2850,9 +2860,10 @@ function hojaImportar() {
         // saldo del banco tras el último movimiento del archivo (BBVA lo pone en la primera fila de la fecha más reciente)
         const conSaldo = todas.filter((r) => r.disp != null);
         if (conSaldo.length) {
-          const fMax = conSaldo.reduce((a, r) => r.fecha > a ? r.fecha : a, "");
-          const delDia = conSaldo.filter((r) => r.fecha === fMax);
-          const desc = todas.length > 1 && todas[0].fecha >= todas[todas.length - 1].fecha;
+          const fb = (r) => r.fechaBanco || r.fecha;
+          const fMax = conSaldo.reduce((a, r) => fb(r) > a ? fb(r) : a, "");
+          const delDia = conSaldo.filter((r) => fb(r) === fMax);
+          const desc = todas.length > 1 && fb(todas[0]) >= fb(todas[todas.length - 1]);
           ui.importarSaldo = { fecha: fMax, saldo: (desc ? delDia[0] : delDia[delDia.length - 1]).disp };
         } else ui.importarSaldo = null;
         ui.importar = todas.filter((r) => r.fecha >= d).map(proponerMovimiento).sort((a, b) => a.fecha.localeCompare(b.fecha));
@@ -2862,7 +2873,7 @@ function hojaImportar() {
     };
   });
 }
-const TIPO_IMP = { gasto: "Gasto", nomina: "Nómina", ingreso: "Ingreso", ahorro: "A ahorro", inversion: "Inversión", retirada: "Sacado de ahorro", traspaso: "Traspaso" };
+const TIPO_IMP = { gasto: "Gasto", nomina: "Nómina", ingreso: "Ingreso", devolucion: "Devolución (resta gasto)", ahorro: "A ahorro", inversion: "Inversión", retirada: "Sacado de ahorro", traspaso: "Traspaso" };
 function pintarImportar() {
   const L = ui.importar || [], el = $("#iRes");
   if (!L.length) { el.innerHTML = `<div class="sub">No hay movimientos en esas fechas.</div>`; return; }
@@ -2871,7 +2882,7 @@ function pintarImportar() {
     <ul class="rows">${L.map((x, i) => `<li class="rowi" style="align-items:flex-start"><input type="checkbox" data-imp="${i}" ${x.usar ? "checked" : ""} style="margin-top:4px">
       <div class="t"><b style="white-space:normal">${esc(x.concepto)}</b><span>${fechaCorta(x.fecha)}${x.dup ? " · <span style='color:var(--warn)'>ya existe</span>" : ""}</span>
         <div class="row" style="margin:8px 0 0;grid-template-columns:1fr 1.3fr"><select data-imptipo="${i}" style="min-height:36px;padding:6px 28px 6px 8px;font-size:13px">${Object.entries(TIPO_IMP).map(([k, v]) => `<option value="${k}" ${k === x.tipo ? "selected" : ""}>${v}</option>`).join("")}</select>
-        ${x.tipo === "gasto" ? `<select data-impcat="${i}" style="min-height:36px;padding:6px 28px 6px 8px;font-size:13px">${optsCategorias(x.categoria)}</select>` : "<span></span>"}</div></div>
+        ${x.tipo === "gasto" || x.tipo === "devolucion" ? `<select data-impcat="${i}" style="min-height:36px;padding:6px 28px 6px 8px;font-size:13px">${optsCategorias(x.categoria)}</select>` : "<span></span>"}</div></div>
       <span class="a" style="color:${SIGNO[x.tipo] > 0 ? "var(--good)" : "var(--text)"}">${SIGNO[x.tipo] > 0 ? "+" : "−"}${eur(x.importe)}</span></li>`).join("")}</ul>
     <button class="btn gold full" id="iOk" style="margin-top:14px">Importar ${n} movimientos</button>`;
   $("#iOk").onclick = aplicarImportacion;
@@ -2885,8 +2896,8 @@ function aplicarImportacion() {
       const nm = [...S.movimientos].reverse().find((y) => y.tipo === "nomina" && y.fecha === x.fecha && Math.abs(y.importe - x.importe) < 0.01); if (nm) nm.importado = true;
       n++; continue;
     }
-    const mv = { id: uid(), fecha: x.fecha, concepto: x.concepto, importe: x.importe, tipo: x.tipo, cat: x.tipo === "gasto" ? categoria(x.categoria).g : x.tipo === "ingreso" ? "personal" : x.tipo, importado: true };
-    if (x.tipo === "gasto") mv.categoria = x.categoria;
+    const mv = { id: uid(), fecha: x.fecha, ...(x.fechaBanco ? { fechaBanco: x.fechaBanco } : {}), concepto: x.concepto, importe: x.importe, tipo: x.tipo, cat: x.tipo === "gasto" ? categoria(x.categoria).g : x.tipo === "ingreso" ? "personal" : x.tipo, importado: true };
+    if (x.tipo === "gasto" || x.tipo === "devolucion") { mv.categoria = x.categoria || clasificar(x.concepto); mv.cat = categoria(mv.categoria).g; }
     if (x.activoId && (x.tipo === "ahorro" || x.tipo === "inversion" || x.tipo === "retirada")) mv.activoId = x.activoId;
     // ¿es un pago del mes? (aunque el importe real sea distinto del previsto, o ya lo marcaras a mano)
     const info = S.meses[m];
