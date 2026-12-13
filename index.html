@@ -396,6 +396,7 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
       <button data-q="asesor"><svg class="i"><use href="#ic-spark"/></svg>Preguntar</button>
     </div>
     <section class="block"><div class="block-h"><h2 id="iMesT">Este mes</h2><button class="link" data-go="mes">Abrir el mes</button></div><div id="iMes"></div></section>
+    <section class="block"><h2>Tus números clave</h2><div id="iClave"></div></section>
     <section class="block"><h2>Lo que necesita tu atención</h2><div id="iAvisos"></div></section>
     <section class="block"><div class="block-h"><h2>Proyectos</h2><button class="link" data-go="proyectos">Ver todos</button></div><div id="iProy"></div></section>
     <section class="block"><div class="block-h"><h2>Gastos previstos</h2><button class="link" data-go="proyectos">Ver plan</button></div><div id="iFut"></div></section>
@@ -424,6 +425,7 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
     </section>
     <section class="block"><h2>Reparto de la nómina</h2><div id="reparto"></div></section>
     <section class="block"><h2>Presupuesto y gasto real</h2><div id="meters"></div></section>
+    <section class="block wide" id="flujoW"><h2>Próximos 30 días</h2><div class="muted" style="margin:-4px 0 12px">Lo que entrará y saldrá de tu cuenta día a día: pagos fijos, nómina, transferencias y tu gasto habitual.</div><div id="flujo"></div></section>
     <section class="block"><h2>Ritmo de gasto del mes</h2><div id="ritmo"></div></section>
     <section class="block"><h2>Gasto por categoría</h2><div id="cats"></div></section>
     <section class="block"><h2>Pagos y transferencias del mes</h2><div class="muted" style="margin:-4px 0 6px">Márcalos cuando los hagas. Puedes ajustar el importe antes.</div><div id="repetidos"></div><ul class="rows" id="pendientes"></ul></section>
@@ -507,6 +509,7 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
   <section id="v-patrimonio" class="view hidden">
     <section class="block"><h2>Tus inversiones</h2><div class="stats" id="pfKpis"></div><div class="muted" id="pfNote" style="margin-top:10px"></div></section>
     <section class="block"><h2>Evolución del patrimonio</h2><div id="pfEvo"></div></section>
+    <section class="block"><h2>Tu colchón de seguridad</h2><div id="seguridad"></div></section>
     <section class="block"><h2>Equilibrio</h2><div id="pfMix"></div></section>
     <section class="block">
       <div class="block-h"><h2>Activos</h2><div class="btns"><button class="link" id="btnCotiz">Actualizar cotizaciones</button></div></div>
@@ -514,9 +517,12 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
       <button class="btn sm" id="addActivo" style="margin-top:12px">Añadir activo</button>
     </section>
     <section class="block"><h2>Rebalanceo</h2><div class="muted" style="margin:-4px 0 12px">Cuánto meter en cada inversión para acercarte a tus pesos objetivo.</div><div id="rebal"></div></section>
+    <section class="block"><h2>Inversión inteligente</h2><div class="muted" style="margin:-4px 0 12px">Comisiones, riesgo y equilibrio de tu cartera, con los métodos que usan los grandes inversores.</div><div id="invInt"></div></section>
     <section class="block"><h2>Deudas y bienes</h2><div id="deudas"></div></section>
+    <section class="block"><h2>¿Amortizar o invertir?</h2><div id="amort"></div></section>
     <section class="block"><h2>Impuestos de este año</h2><div id="fiscal"></div></section>
-    <section class="block wide"><h2>Rumbo a la jubilación</h2><div id="jubiChart"></div><div id="jubi"></div></section>
+    <section class="block wide"><h2>Tu libertad financiera</h2><div id="libertad"></div></section>
+    <section class="block wide"><h2>Rumbo a la jubilación</h2><div id="jubiMC"></div><div id="jubiChart"></div><div id="jubi"></div></section>
   </section>
 
   <!-- ================= PROYECTOS ================= -->
@@ -1255,7 +1261,7 @@ function avisos(m) {
     if (r.necUsado > r.rep.necesidades) out.push({ n: "crit", t: "Necesidades: te pasas " + eur(r.necUsado - r.rep.necesidades) + ".", go: "mes" });
     if (r.perUsado > r.presupuestoPersonal) out.push({ n: "crit", t: "Gasto personal: te pasas " + eur(r.perUsado - r.presupuestoPersonal) + ".", go: "mes" });
     else if (r.presupuestoPersonal && r.perUsado > 0.85 * r.presupuestoPersonal) out.push({ n: "warn", t: "Has usado el " + pct(r.perUsado / r.presupuestoPersonal, 0) + " de tu dinero personal del mes.", go: "mes" });
-    if (saldoCuenta() - r.pendienteTotal < 0) out.push({ n: "crit", t: "Con los pagos pendientes, la cuenta quedaría en " + eur(saldoCuenta() - r.pendienteTotal) + ".", go: "mes" });
+    if (!S.movimientos.some((x) => x.tipo === "nomina") && saldoCuenta() - r.pendienteTotal < 0) out.push({ n: "crit", t: "Con los pagos pendientes, la cuenta quedaría en " + eur(saldoCuenta() - r.pendienteTotal) + ".", go: "mes" });
     if (r.retiradas > 0 && resumenMes(addMes(m, -1)).retiradas > 0) out.push({ n: "warn", t: "Dos meses seguidos sacando de tus ahorros.", go: "mes" });
   }
   for (const p of S.proyectos.filter((p) => p.estado === "activo")) {
@@ -1270,7 +1276,7 @@ function avisos(m) {
   if (viejas.length) out.push({ n: "info", t: "Actualiza el valor de " + viejas.map((x) => x.a.nombre).join(", ") + ".", go: "patrimonio" });
   if (cart.liquidez < c.fondoObjetivo) out.push({ n: "info", t: "Fondo de emergencia al " + pct(Math.max(0, cart.liquidez) / c.fondoObjetivo, 0) + ": faltan " + eur(c.fondoObjetivo - cart.liquidez) + ".", go: "patrimonio" });
   for (const [k, cb] of Object.entries(S.trabajo.cobros || {})) if (cb.auto && k >= addMes(hoy().slice(0, 7), -2)) out.push({ n: "info", t: "La nómina de " + mesNombre(addMes(k, 1)) + " (" + eur(cb.transferencia) + ") cuenta como cobro de " + mesNombre(k) + ". Añade el efectivo y el gasoil si los hubo y guarda el cobro.", go: "trabajo" });
-  out.push(...avisosFuturos(), ...avisosCategorias(m), ...avisosFiscales());
+  out.push(...avisosMetodos(), ...avisosFuturos(), ...avisosCategorias(m), ...avisosFiscales());
   const orden = { crit: 0, warn: 1, info: 2, good: 3 };
   return out.sort((a, b) => orden[a.n] - orden[b.n]);
 }
@@ -1473,6 +1479,7 @@ function render() {
 
 /* --- Inicio --- */
 function renderInicio() {
+  renderClave();
   $("#iLema").innerHTML = esc(fraseDelDia());
   const cart = calcCartera(), cuenta = saldoCuenta(), metas = totalMetas();
   const partes = [{ n: "Cuenta", k: "cuenta", v: cuenta, c: "--c1" }, { n: "Metas", k: "metas", v: metas, c: "--c2" }, { n: "Fondo", k: "fondo", v: cart.liquidez, c: "--c3" }, { n: "Inversiones", k: "inversiones", v: cart.invValor, c: "--c4" }];
@@ -1510,7 +1517,9 @@ function renderInicio() {
   $("#iProy").innerHTML = act.length ? act.map(proyItem).join("") : `<div class="sub">Crea tu primer proyecto: una meta de ahorro, una reforma o un negocio.</div><button class="btn sm" id="iNuevoProy" style="margin-top:12px">Nuevo proyecto</button>`;
 
   const pj = planJubilacion(), e = pj.escenarios[1];
-  $("#iRumbo").innerHTML = meter("A los " + S.config.perfil.edadJubilacion + " (6 % anual)", e.proyectado, e.necesario, "var(--brass)", { redondo: true, foot: e.cobertura >= 1 ? `<span class="st good"><i>✓</i> Llegarías al objetivo a los ${S.config.perfil.edadJubilacion}</span>` : `Cubrirías el ${pct(e.cobertura, 0)}. Para llegar necesitarías invertir ${eur0(e.cuota)} al mes (ahora ${eur0(pj.aport)}).` });
+  { const p = S.config.perfil, ap = inversionMensualActual(), mc = p.edadJubilacion > p.edad ? montecarlo(ap) : null;
+    const col = !mc ? "var(--text)" : mc.prob >= 0.85 ? "var(--good)" : mc.prob >= 0.6 ? "var(--brass)" : "var(--crit)";
+    $("#iRumbo").innerHTML = mc ? `<div class="stats">${stat("Probabilidad de éxito", `<span style="color:${col}">${mc.prob < 0.01 ? "< 1" : numTxt(Math.round(mc.prob * 100))} %</span>`, "de que tu dinero dure hasta los " + p.esperanzaVida)}${stat("A los " + p.edadJubilacion, eur0(mc.p50), "escenario medio, en euros de hoy")}</div><div class="muted" style="margin-top:8px">2.000 futuros simulados invirtiendo ${eur0(ap)} al mes.${!p.pensionEstimada ? " Aún no has puesto tu pensión pública en Ajustes." : ""}</div>` : ""; }
 
   const mt = resumenTrabajo(m), bt = balanceTrabajo();
   $("#iTrabajo").innerHTML = `<div class="stats">${stat("Este mes llevas", eur(mt.esperado), mt.trabajados + " jornadas · " + numTxt(mt.horas) + " h extra")}${stat("Balance de cobros", sEur(bt.neto), bt.total ? eur(bt.total) + " pagado de menos" : "sin diferencias")}</div>`;
@@ -1521,7 +1530,7 @@ function renderMes() {
   if (ui.mes === hoy().slice(0, 7) && sincronizarFuturosMes()) save();
   setTimeout(renderRepetidos, 0);
   const r = resumenMes(ui.mes);
-  renderSaldoMes(); renderReparto(r); renderMeters(r); renderPendientes(); renderMovs(); renderHist(); renderRitmo(); renderPlanAhorro(); renderCategorias();
+  renderSaldoMes(); renderFlujo(); renderReparto(r); renderMeters(r); renderPendientes(); renderMovs(); renderHist(); renderRitmo(); renderPlanAhorro(); renderCategorias();
   const sobra = r2(r.saldoMes - r.pendienteTotal), cart = calcCartera();
   $("#cierreInfo").innerHTML = !r.base ? "Registra la nómina para poder cerrar el mes." : r.cerrado ? "Este mes ya está cerrado."
     : sobra >= 0 ? `Si cierras ahora te sobran <b class="num">${eur(sobra)}</b>, que irán ${cart.liquidez < S.config.fondoObjetivo ? "al fondo de emergencia" : "a la inversión que más lo necesite"}.`
@@ -1785,7 +1794,7 @@ function renderPatrimonio() {
       : `<div class="sub">Aún no hay inversiones con valor.</div>`);
   renderRebalanceo();
   renderDeudas();
-  renderFiscal();
+  renderFiscal(); renderFiscalExtra(); renderSeguridad(); renderInvInteligente(); renderAmortizar(); renderLibertad(); renderMontecarlo();
 
   $("#btnCotiz").classList.toggle("hidden", !S.cartera.activos.some((a) => a.modo === "cotiza" && a.ticker));
   $("#pfList").innerHTML = c.items.map((x) => {
@@ -1933,6 +1942,7 @@ function formActivo(a) {
       <div><label>Desde (aprox.)</label><input type="date" data-act="${a.id}" data-k="fechaIni" value="${a.inicio.fecha || ""}"></div></div>`}
     ${a.valoraciones.length && !cot ? `<div class="muted" style="margin-bottom:10px">Valores: ${[...a.valoraciones].sort((p, q) => q.fecha.localeCompare(p.fecha)).slice(0, 5).map((v) => fechaCorta(v.fecha) + " " + eur0(v.valor)).join(", ")}. <button class="link" data-undoval="${a.id}">Quitar el último</button></div>` : ""}
     ${(a.operaciones || []).length ? `<div class="muted" style="margin-bottom:10px">Operaciones: ${[...a.operaciones].sort((p, q) => q.fecha.localeCompare(p.fecha)).map((o) => `${fechaCorta(o.fecha)} ${o.tipo} ${numTxt(o.titulos)} × ${numTxt(o.precio)} <button class="x" style="font-size:14px" data-delop="${a.id}|${o.id}">×</button>`).join(" · ")}</div>` : ""}
+    ${a.clase !== "Liquidez" ? `<div class="field"><label>Comisión anual total (%)</label><input data-act="${a.id}" data-k="ter" inputmode="decimal" value="${a.ter != null ? numTxt(Math.round(a.ter * 10000) / 100) : ""}" placeholder="Ej. 0,2 (míralo en la ficha del producto)"></div>` : ""}
     ${a.clase !== "Liquidez" && !cot ? `<label class="chk" style="margin:0 0 12px"><input type="checkbox" data-act="${a.id}" data-k="fiscal" ${esPlanPensiones(a) ? "checked" : ""}> Es un plan de pensiones (desgrava en la renta)</label>` : ""}
     <button class="btn sm danger" data-delact="${a.id}">Quitar activo</button>`;
 }
@@ -2114,9 +2124,11 @@ function hojaMovimiento(tipoIni) {
     <div class="field" id="mCatW"><label>Categoría</label><select id="mCat">${optsCategorias("otros")}</select></div>
     <div class="field hidden" id="mActW"><label>Activo</label><select id="mAct"></select></div>
     <div class="row"><div><label>Fecha</label><input type="date" id="mFecha" value="${fechaMovEnMes(ui.vista === "mes" ? ui.mes : hoy().slice(0, 7))}"></div><div><label>Importe (€)</label><input id="mImporte" inputmode="decimal" placeholder="0,00" autocomplete="off"></div></div>
+    <div class="muted" id="mHoras" style="margin:-6px 0 12px"></div>
     <div class="field"><label>Concepto</label><input id="mConcepto" placeholder="Ej. Supermercado, gasolina, Trade Republic…" autocomplete="off"></div>
     <div class="muted" id="mHelp" style="margin-bottom:14px"></div>
     <button class="btn gold full" id="mSave">Guardar</button>`, () => {
+    $("#mImporte").addEventListener("input", () => { const v = optNum($("#mImporte").value); $("#mHoras").textContent = ui.tipoMov === "gasto" && v > 0 ? txtHoras(v) : ""; });
     const setTipo = (t) => {
       ui.tipoMov = t;
       $$("#mTipo button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
@@ -2346,6 +2358,7 @@ document.addEventListener("change", (e) => {
     else if (k === "aportado") a.inicio.aportado = optNum(t.value) || 0;
     else if (k === "objetivo") a.objetivo = (optNum(t.value) || 0) / 100;
     else if (k === "fiscal") a.fiscal = t.checked ? "pp" : "no";
+    else if (k === "ter") { const v = optNum(t.value); a.ter = v == null || isNaN(v) ? null : v / 100; }
     save(); render();
     if (k === "ticker" && a.ticker) actualizarCotizaciones(true);
     return;
@@ -2445,6 +2458,7 @@ function datosParaIA() {
     patrimonio: { neto: foto().total, deudas: totalDeudas(), total: r2(saldoCuenta() + c.valor + totalMetas()), fondoEmergencia: c.liquidez, inversiones: c.invValor, aportado: c.invAportado, ganancia: c.invGanancia, rentabilidadAnualPct: c.tir == null ? null : r2(c.tir * 100),
       activos: c.items.map((x) => ({ nombre: x.a.nombre, tipo: x.a.clase, ticker: x.a.ticker || undefined, titulos: x.titulos || undefined, valor: x.valor, aportado: x.aportado, ganancia: x.ganancia, rentabilidadAnualPct: x.tir == null ? null : r2(x.tir * 100), pesoObjetivoPct: r2((x.a.objetivo || 0) * 100) })) },
     jubilacion: { inversionMensualActual: pj.aport, capitalInvertido: pj.capital, escenarios: pj.escenarios.map((e) => ({ escenario: e.n, rentabilidadPct: r2(e.r * 100), necesario: e.necesario, proyectado: e.proyectado, coberturaPct: r2(e.cobertura * 100), inversionMensualNecesaria: e.cuota })) },
+    indicadores: (() => { try { const F = flujo30(), p = S.config.perfil, mc = montecarlo(inversionMensualActual()); return { tasaAhorroMes: tasaAhorro(hoy().slice(0, 7)), tasaAhorroMedia3m: tasaAhorroMedia(3), colchonMeses: gastoEsencialMes() ? r2(calcCartera().liquidez / gastoEsencialMes()) : null, gastoEsencialMes: gastoEsencialMes(), valorHoraTrabajo: valorHora(), saldoMinimoProx30dias: F.min, fechaSaldoMinimo: F.minF, numeroLibertad4pct: Math.max(0, p.ingresosDeseados - (p.pensionEstimada || 0)) * 25, probabilidadJubilacionMontecarlo: mc.prob }; } catch (e) { return null; } })(),
     gastosPrevistos: (() => { const P = planFuturos(); return { cuotaMensual: P.cuota, apartadoTotal: P.hucha, apartadoEsteMes: P.esteMes, faltaEsteMes: P.faltaEsteMes, aportarHasta: P.hasta, saleDe: S.config.futurosOrigen === "personal" ? "dinero personal" : "presupuesto de necesidades (el ahorro no se toca)",
       pendientes: P.pend.map((f, i) => ({ nombre: f.nombre, importe: f.importe, paraMes: f.mes, momento: f.cuando === "final" ? "final de mes" : "principios de mes", asignado: P.asig[i], mesesParaApartar: P.meses[i] })),
       planMesAMes: P.filas.map((x) => ({ mes: x.m, apartar: x.total, reparto: x.partes.map((p) => p.f.nombre + ": " + p.a), pagos: x.pagos.map((f) => f.nombre) })),
@@ -3171,7 +3185,8 @@ function planFuturos(extra) {
   const ultimoAporte = [...filas].reverse().find((x) => x.total > 0);
   const out = {
     pend, asig, meses, cuota, filas, hucha, esteMes, antes, necesario,
-    faltaEsteMes: r2(Math.max(0, cuota - esteMes)), sobrante: r2(Math.max(0, hucha - necesario)),
+    saltado: ((S.meses[mHoy] || {}).pendientes || []).some((p) => p.key === "aho:futuros" && p.omitido),
+    faltaEsteMes: ((S.meses[mHoy] || {}).pendientes || []).some((p) => p.key === "aho:futuros" && p.omitido) ? 0 : r2(Math.max(0, cuota - esteMes)), sobrante: r2(Math.max(0, hucha - necesario)),
     hasta: ultimoAporte ? ultimoAporte.m : null, dia: hoy(),
   };
   if (!extra) _planFut = out;
@@ -3249,6 +3264,7 @@ function renderFuturos() {
   }
   const origen = S.config.futurosOrigen === "personal" ? "personal" : "necesidades", hecho = P.esteMes >= P.cuota - 0.5;
   const verdict = P.cuota <= 0 ? `<div class="verdict good">Ya tienes <b>todo apartado</b>. Solo queda pagar cuando toque.</div>`
+    : P.saltado ? `<div class="verdict">Este mes has decidido <b>no apartar</b>. Lo que falta se reparte entre los meses que quedan.</div>`
     : hecho ? `<div class="verdict good">Este mes ya has apartado <b>${eur0(P.esteMes)}</b>. Vas al día.</div>`
     : `<div class="verdict">Este mes llevas <b>${eur0(P.esteMes)}</b> de ${eur0(P.cuota)}. Te quedan <b>${eur0(P.faltaEsteMes)}</b> por apartar.</div>`;
   // historia de meses anteriores (plan guardado frente a lo apartado)
@@ -3293,7 +3309,7 @@ function renderFuturosInicio() {
   const P = planFuturos();
   if (!P.pend.length) { el.innerHTML = `<div class="sub">¿Tienes pagos grandes con fecha, como la renta o una reforma? Apúntalos y te digo cuánto apartar cada mes.</div><button class="btn sm" id="iNuevoFut" style="margin-top:12px">Añadir gasto previsto</button>`; return; }
   const hecho = P.esteMes >= P.cuota - 0.5;
-  el.innerHTML = `<div class="stats">${stat("Aparta cada mes", eur0(P.cuota), P.hasta ? "hasta " + mesLabel(P.hasta) : "")}${stat("Este mes", hecho ? "Hecho" : eur0(P.faltaEsteMes), hecho ? eur0(P.esteMes) + " apartados" : "por apartar")}</div>
+  el.innerHTML = `<div class="stats">${stat("Aparta cada mes", eur0(P.cuota), P.hasta ? "hasta " + mesLabel(P.hasta) : "")}${stat("Este mes", P.saltado ? "Saltado" : hecho ? "Hecho" : eur0(P.faltaEsteMes), P.saltado ? "lo repartes en los meses que quedan" : hecho ? eur0(P.esteMes) + " apartados" : "por apartar")}</div>
     <div style="margin-top:6px">${P.pend.slice(0, 3).map((f, i) => futItem(f, i, P, true)).join("")}</div>`;
 }
 
@@ -3690,6 +3706,308 @@ function comprobarConBanco(bs) {
   if (Math.abs(dif) < 0.01) { S.config.ultimoCuadre = { fecha: bs.fecha, saldo: bs.saldo }; save(); render(); return toast("✓ Cuadra con tu banco al céntimo: " + eur(bs.saldo)); }
   hojaCuadrar(bs);
 }
+
+/* ---------- 15i. MÉTODOS DE LOS GRANDES: día a día, seguridad, inversión y libertad ----------
+   Fuentes de los métodos (todo orientativo, no es asesoramiento):
+   · Flujo de caja: previsión de tesorería, la herramienta básica de cualquier director financiero.
+   · Tasa de ahorro y "coste en horas": economía del comportamiento (Kahneman, Thaler) y movimiento FIRE.
+   · Fondo de emergencia de 3–6 meses de gastos esenciales: norma estándar de la planificación financiera.
+   · Avalancha: pagar primero la deuda más cara minimiza los intereses.
+   · Comisiones: John C. Bogle (Vanguard), "el coste importa".
+   · Bandas de rebalanceo 5/25: Larry Swedroe.
+   · Regla del 4 %: William Bengen (1994) y el estudio Trinity (1998).
+   · Simulación de Montecarlo: método estándar de la planificación de jubilación. */
+
+const MESES_COLCHON = 6;                       // ingresos variables (por jornada): mejor 6 meses que 3
+const RIESGO = { Conservador: { mu: 0.04, sd: 0.06 }, Moderado: { mu: 0.06, sd: 0.11 }, "Dinámico": { mu: 0.07, sd: 0.15 }, Agresivo: { mu: 0.075, sd: 0.18 } };
+const CAIDA_MALA = { "Renta variable": 0.45, "Mixto": 0.25, "Renta fija": 0.15, "Liquidez": 0, "Sin definir": 0.3, "Otro": 0.3 };
+const TRAMOS_AHORRO = [[6000, 0.19], [50000, 0.21], [200000, 0.23], [300000, 0.27], [Infinity, 0.30]];   // IRPF 2026, base del ahorro
+function impuestoAhorro(g) {
+  let t = 0, ant = 0;
+  for (const [hasta, tipo] of TRAMOS_AHORRO) { if (g <= ant) break; t += (Math.min(g, hasta) - ant) * tipo; ant = hasta; }
+  return r2(t);
+}
+const mesesConNomina = (n = 3, desde = hoy().slice(0, 7)) => [...Array(12)].map((_, i) => addMes(desde, -i)).filter((m) => resumenMes(m).base > 0).slice(0, n);
+
+/* --- Día a día --- */
+function tasaAhorro(m) { const r = resumenMes(m); return r.ingresos > 0 ? r.ahorroNeto / r.ingresos : null; }
+function tasaAhorroMedia(n = 3) {
+  const ms = mesesConNomina(n).filter((m) => m < hoy().slice(0, 7) || !resumenMes(m).cerrado);
+  const L = ms.map(resumenMes), ing = L.reduce((s, r) => s + r.ingresos, 0);
+  return ing > 0 ? L.reduce((s, r) => s + r.ahorroNeto, 0) / ing : null;
+}
+/* Lo que ganas por hora de trabajo (lo esperado por tus jornadas, de media) */
+function valorHora() {
+  const ms = [...new Set(S.trabajo.dias.map((d) => d.fecha.slice(0, 7)))].sort().slice(-4, -1);
+  let euros = 0, horas = 0;
+  for (const m of ms) {
+    const r = resumenTrabajo(m); euros += r.esperado;
+    for (const d of r.dias) if (d.inicio && d.fin && TIPOS_DIA[d.tipo] && TIPOS_DIA[d.tipo].base !== false) { const [h1, m1] = d.inicio.split(":").map(Number), [h2, m2] = d.fin.split(":").map(Number); let h = (h2 * 60 + m2 - h1 * 60 - m1) / 60; if (h > 7) h -= 1; if (h > 0) horas += h; }
+  }
+  if (horas > 20 && euros > 0) return r2(euros / horas);
+  const ms2 = mesesConNomina(3); if (!ms2.length) return null;
+  return r2(ms2.reduce((s, m) => s + resumenMes(m).base, 0) / ms2.length / 170);
+}
+const horasDe = (importe) => { const v = valorHora(); return v ? importe / v : null; };
+function txtHoras(importe) {
+  const h = horasDe(importe); if (h == null) return "";
+  if (h < 1) return "≈ " + Math.max(1, Math.round(h * 60)) + " min de tu trabajo";
+  if (h < 9) return "≈ " + numTxt(Math.round(h * 10) / 10) + " h de tu trabajo";
+  return "≈ " + numTxt(Math.round(h / 9 * 10) / 10) + " días de tu trabajo";
+}
+
+/* Día del mes en que suele salir cada pago (por los meses anteriores) */
+function diaHabitual(key) {
+  const ms = Object.keys(S.meses).sort().reverse();
+  for (const m of ms) {
+    const p = (S.meses[m].pendientes || []).find((x) => x.key === key && x.hecho && x.movId);
+    const mv = p && S.movimientos.find((x) => x.id === p.movId);
+    if (mv) return Number((mv.fechaBanco || mv.fecha).slice(8, 10));
+  }
+  return null;
+}
+function gastoVariableDiario() {
+  // gasto del día a día de los últimos 60 días: sin pagos fijos del mes, sin préstamos/recibos y sin compras sueltas grandes (> 150 €)
+  const hoyD = fechaDate(hoy()), primero = S.movimientos.filter((x) => x.importado || x.tipo === "gasto").map((x) => x.fecha).sort()[0] || hoy();
+  const desde = fechaISO(new Date(Math.max(hoyD.getTime() - 60 * 864e5, fechaDate(primero).getTime())));
+  const dias = Math.max(14, (hoyD - fechaDate(desde)) / 864e5 + 1);
+  const fijoCat = new Set(["prestamos", "vivienda", "suministros", "salud"]);
+  const L = S.movimientos.filter((x) => x.fecha >= desde && x.fecha <= hoy() && x.cat !== "previsto"
+    && ((x.tipo === "gasto" && !pendienteDe(x.fecha.slice(0, 7), x.id) && !fijoCat.has(catDe(x)) && x.importe <= 150) || x.tipo === "devolucion" && x.importe <= 150));
+  const tot = L.reduce((s, x) => s + (x.tipo === "devolucion" ? -x.importe : x.importe), 0);
+  return r2(Math.max(0, tot / dias));
+}
+function flujo30() {
+  const hoyF = hoy(), mHoy = hoyF.slice(0, 7), dHoy = fechaDate(hoyF), D = 30;
+  const fechaDia = (m, dia) => { const [y, mo] = m.split("-").map(Number), max = new Date(y, mo, 0).getDate(); return m + "-" + String(Math.min(dia, max)).padStart(2, "0"); };
+  const ev = [];
+  const add = (fecha, concepto, importe, clase) => { if (fecha < hoyF) fecha = hoyF; const k = Math.round((fechaDate(fecha) - dHoy) / 864e5); if (k >= 0 && k <= D) ev.push({ fecha, k, concepto, importe: r2(importe), clase }); };
+  // 1. pagos de este mes aún sin hacer
+  const info = S.meses[mHoy] || {};
+  for (const p of info.pendientes || []) if (!p.hecho && !p.omitido) { const d = diaHabitual(p.key); add(d ? fechaDia(mHoy, d) : hoyF, p.concepto, -p.importe, p.tipo === "gasto" ? "pago" : "ahorro"); }
+  // 2. próxima nómina y lo que sale con ella
+  const noms = S.movimientos.filter((x) => x.tipo === "nomina").sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const ult = noms[noms.length - 1];
+  if (ult) {
+    const media = noms.slice(-3).reduce((s, x) => s + x.importe, 0) / Math.min(3, noms.length);
+    const dia = Number((ult.fechaBanco || ult.fecha).slice(8, 10));
+    let mN = addMes(ult.fecha.slice(0, 7), 1);
+    while (fechaDia(mN, dia) <= hoyF) mN = addMes(mN, 1);
+    const fN = fechaDia(mN, dia);
+    add(fN, "Nómina (estimada: media de las últimas)", media, "nomina");
+    const rep = calcularReparto(r2(media), S.config, planFuturos().cuota);
+    for (const it of rep.items) { const d2 = diaHabitual("aho:" + it.id); add(d2 ? fechaDia(mN, Math.max(d2, dia)) : fN, it.nombre, -it.importe, "ahorro"); }
+    if (rep.futuro > 0) add(fN, "Apartar para gastos previstos", -rep.futuro, "ahorro");
+    for (const f of S.config.fijos) { const d3 = diaHabitual("fijo:" + f.id); const fx = fechaDia(mN, d3 || 1); if (fx > hoyF) add(fx, f.nombre, -f.importe, "pago"); }
+  }
+  // 3. día a día
+  const vd = gastoVariableDiario();
+  let saldo = saldoCuenta(); const serie = [saldo], labels = [hoyF];
+  let min = saldo, minF = hoyF;
+  for (let k = 1; k <= D; k++) {
+    const f = fechaISO(new Date(dHoy.getTime() + k * 864e5));
+    saldo = r2(saldo - vd + ev.filter((e) => e.k === k).reduce((s, e) => s + e.importe, 0));
+    serie.push(saldo); labels.push(f);
+    if (saldo < min) { min = saldo; minF = f; }
+  }
+  // los de hoy
+  const hoyEv = ev.filter((e) => e.k === 0).reduce((s, e) => s + e.importe, 0);
+  if (hoyEv) { for (let i = 0; i < serie.length; i++) serie[i] = r2(serie[i] + hoyEv); min = Math.min(...serie); minF = labels[serie.indexOf(min)]; }
+  return { serie, labels, eventos: ev.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.importe - b.importe), min: r2(min), minF, vd, fin: serie[serie.length - 1] };
+}
+function renderFlujo() {
+  const el = $("#flujo"), w = $("#flujoW"); if (!el) return;
+  const actual = ui.mes === hoy().slice(0, 7); w.classList.toggle("hidden", !actual); if (!actual) return;
+  if (!S.movimientos.some((x) => x.tipo === "nomina")) { el.innerHTML = `<div class="sub">Aparecerá cuando registres tu primera nómina.</div>`; return; }
+  const F = flujo30();
+  const verdict = F.min < 0
+    ? `<div class="verdict bad">El <b>${fechaCorta(F.minF)}</b> tu cuenta bajaría a <b>${eur(F.min)}</b>. Necesitas tener <b>${eur(-F.min)}</b> más antes de esa fecha, o gastar menos.</div>`
+    : F.min < 150 ? `<div class="verdict">Vas justo: el punto más bajo será <b>${eur(F.min)}</b> el ${fechaCorta(F.minF)}.</div>`
+    : `<div class="verdict good">Sin apuros: el punto más bajo será <b>${eur(F.min)}</b> el ${fechaCorta(F.minF)}.</div>`;
+  const todos = F.eventos.filter((e) => Math.abs(e.importe) >= 5), pocos = todos.slice(0, 6), resto = todos.slice(6);
+  const li = (e) => `<li class="rowi"><div class="t"><b>${esc(e.concepto)}</b><span>${fechaCorta(e.fecha)}${e.clase === "nomina" ? " · estimada" : ""}</span></div><span class="a" style="color:${e.importe > 0 ? "var(--good)" : "var(--text)"}">${e.importe > 0 ? "+" : "−"}${eur(Math.abs(e.importe))}</span></li>`;
+  const nom = todos.find((e) => e.clase === "nomina");
+  el.innerHTML = verdict + lineChart("flujo", { labels: F.labels.map((f) => fechaCorta(f)), tipLabels: F.labels.map((f) => fechaCorta(f)), series: [{ name: "Saldo previsto", color: F.min < 0 ? "var(--crit)" : "var(--c1)", values: F.serie, area: true }], refs: [{ y: 0, label: "0 €", color: "var(--text-2)" }], maxLabels: 6, h: 180, wide: true, endLabels: false, label: "Saldo previsto de la cuenta los próximos 30 días" })
+    + (nom ? `<div class="muted" style="margin-top:8px">Próxima nómina estimada: <b style="color:var(--good)">+${eur(nom.importe)}</b> el ${fechaCorta(nom.fecha)}.</div>` : "")
+    + `<ul class="rows" style="margin-top:4px">${pocos.map(li).join("")}</ul>${resto.length ? `<details style="margin-top:6px"><summary class="muted">Ver los ${resto.length} movimientos siguientes</summary><ul class="rows">${resto.map(li).join("")}</ul></details>` : ""}
+    <div class="muted" style="margin-top:8px">Además cuento ${eur(F.vd)} al día de gasto normal (tu media de los últimos 60 días, sin pagos fijos). Los días de pago salen de cuándo se cobraron otros meses. Es una previsión: cuanto más importes del banco, más acertada.</div>`;
+}
+
+/* --- Seguridad --- */
+function gastoEsencialMes() {
+  const fijos = S.config.fijos.filter((f) => f.cat === "necesidades").reduce((s, f) => s + f.importe, 0);
+  const ms = mesesConNomina(3).filter((m) => m < hoy().slice(0, 7));
+  const media = ms.length ? ms.reduce((s, m) => s + resumenMes(m).gastoNec, 0) / ms.length : 0;
+  return r2(Math.max(fijos, media));
+}
+function renderSeguridad() {
+  const el = $("#seguridad"); if (!el) return;
+  const liq = calcCartera().liquidez, ese = gastoEsencialMes();
+  if (!ese) { el.innerHTML = `<div class="sub">Necesito tus pagos fijos de necesidades (Ajustes) para calcularlo.</div>`; return; }
+  const meses = liq / ese, obj = r2(ese * MESES_COLCHON);
+  el.innerHTML = `<div class="stats">${stat("Te cubre", numTxt(Math.floor(meses * 10) / 10) + " meses", "de gastos esenciales")}${stat("Gastos esenciales", eur0(ese) + "/mes", "pagos fijos y necesidades")}</div>
+    ${meter("Fondo de emergencia", liq, obj, meses >= MESES_COLCHON ? "var(--good)" : meses >= 3 ? "var(--brass)" : "var(--crit)", { foot: meses >= MESES_COLCHON ? "Completo: " + MESES_COLCHON + " meses cubiertos." : "Faltan " + eur0(obj - liq) + " para " + MESES_COLCHON + " meses." })}
+    <div class="muted" style="margin-top:4px">La regla de los planificadores es tener entre 3 y 6 meses de gastos esenciales en dinero disponible. Como cobras por jornada y tus ingresos varían, te conviene ir a ${MESES_COLCHON}. Lo que pase de ahí rinde más invertido.</div>
+    ${Math.abs(S.config.fondoObjetivo - obj) > 200 ? `<div class="btns" style="margin-top:10px"><button class="btn sm" data-fondoobj="${obj}">Usar ${eur0(obj)} como objetivo (ahora ${eur0(S.config.fondoObjetivo)})</button></div>` : ""}`;
+}
+
+/* --- Deudas: avalancha y amortizar frente a invertir --- */
+function simDeuda(d, extra) {
+  const c = calcDeuda(d), tin = (d.tin || 0) / 100 / 12; let s = c.pendiente, meses = 0, int = 0;
+  while (s > 0.005 && meses < 600) { const i = s * tin, am = d.cuota + extra - i; if (am <= 0) return null; int += i; s = Math.max(0, s - am); meses++; }
+  return { meses, intereses: r2(int), fin: addMes(hoy().slice(0, 7), meses) };
+}
+function renderAmortizar() {
+  const el = $("#amort"); if (!el) return;
+  const ds = (S.deudas || []).filter((d) => d.cuota > 0 && calcDeuda(d).pendiente > 0).sort((a, b) => (b.tin || 0) - (a.tin || 0));
+  if (!ds.length) { el.innerHTML = `<div class="sub">Sin deudas con cuota: nada que amortizar.</div>`; return; }
+  const extra = ui.amortExtra != null ? ui.amortExtra : 100;
+  const R = RIESGO[S.config.perfil.riesgo] || RIESGO.Moderado, netaInv = R.mu * (1 - 0.21);
+  const d = ds[0], base = simDeuda(d, 0), con = simDeuda(d, extra);
+  const gana = (d.tin || 0) / 100 >= netaInv;
+  el.innerHTML = `<div class="sub" style="margin-bottom:10px">Si tienes dinero de sobra, empieza por la deuda con el interés más alto (método avalancha): <b style="color:var(--text)">${ds.map((x) => esc(x.nombre) + " (" + numTxt(x.tin || 0) + " %)").join(" → ")}</b>.</div>
+    <div class="row"><div><label>Si pagaras de más cada mes (€)</label><input id="amortExtra" inputmode="decimal" value="${numTxt(extra)}"></div><div></div></div>
+    ${base && con ? `<div class="stats">${stat("Acabarías", mesLabel(con.fin), Math.round((base.meses - con.meses) / 12 * 10) / 10 + " años antes")}${stat("Te ahorras", eur0(base.intereses - con.intereses), "en intereses de " + esc(d.nombre))}</div>` : ""}
+    <div class="verdict ${gana ? "good" : ""}" style="margin-top:12px">${gana
+      ? `Amortizar ${esc(d.nombre)} es como invertir al <b>${numTxt(d.tin)} % seguro</b>. Lo que podrías esperar de invertir con tu perfil (${S.config.perfil.riesgo}) es un ${numTxt(Math.round(R.mu * 1000) / 10)} %, que tras impuestos se queda en ~${numTxt(Math.round(netaInv * 1000) / 10)} % y con riesgo. Aquí <b>amortizar gana</b>.`
+      : `Tu ${esc(d.nombre)} cuesta un ${numTxt(d.tin)} %. Invertir con tu perfil podría dar ~${numTxt(Math.round(netaInv * 1000) / 10)} % tras impuestos a largo plazo, aunque con riesgo. Aquí <b>invertir probablemente rinde más</b>; amortizar es la opción sin riesgo.`}</div>
+    <div class="muted" style="margin-top:8px">Antes de amortizar: ten el colchón de seguridad completo y mira en tu contrato la comisión por amortización anticipada. Pide al banco que reduzca el plazo (no la cuota): así se ahorran más intereses.</div>`;
+  const inp = $("#amortExtra"); if (inp) inp.onchange = () => { const v = optNum(inp.value); ui.amortExtra = v > 0 ? v : 0; renderAmortizar(); };
+}
+
+/* --- Inversión inteligente: comisiones, riesgo y bandas --- */
+function fv(mensual, valor, r, anios) { let v = valor; for (let i = 0; i < anios * 12; i++) v = v * (1 + r / 12) + mensual; return v; }
+function aportacionMensualA(id) { const it = calcularReparto(nominaReferencia()).items.find((x) => x.id === id); return it ? it.importe : 0; }
+function renderInvInteligente() {
+  const el = $("#invInt"); if (!el) return;
+  const c = calcCartera(), inv = c.inv; if (!inv.length) { el.innerHTML = `<div class="sub">Añade tus inversiones para ver sus comisiones y su riesgo.</div>`; return; }
+  const R = RIESGO[S.config.perfil.riesgo] || RIESGO.Moderado, anios = Math.max(5, S.config.perfil.edadJubilacion - S.config.perfil.edad);
+  // comisiones
+  let costeHoy = 0, perdida = 0, sinTer = [];
+  const filas = inv.map((x) => {
+    const ter = x.a.ter; if (ter == null) { sinTer.push(x.a.nombre); return `<li class="rowi click" data-editact="${x.a.id}"><div class="t"><b>${esc(x.a.nombre)}</b><span>Añade su comisión anual en “Editar”</span></div><span class="a muted">—</span></li>`; }
+    const ap = aportacionMensualA(x.a.id), sin = fv(ap, x.valor, R.mu, anios), con = fv(ap, x.valor, R.mu - ter, anios), p = r2(sin - con);
+    costeHoy += x.valor * ter; perdida += p;
+    return `<li class="rowi"><div class="t"><b>${esc(x.a.nombre)}</b><span>${numTxt(Math.round(ter * 10000) / 100)} % al año · ${eur0(x.valor * ter)} este año</span></div><span class="a" style="color:${ter >= 0.01 ? "var(--crit)" : ter >= 0.005 ? "var(--warn)" : "var(--text)"}">−${eur0(p)}</span></li>`;
+  }).join("");
+  const comis = `<h3 style="margin:0 0 4px">Lo que se llevan las comisiones</h3><div class="muted" style="margin-bottom:6px">Hasta tu jubilación (${anios} años), con tus aportaciones de ahora y un ${numTxt(R.mu * 100)} % anual. John Bogle, fundador de Vanguard: “el coste importa”.</div>
+    <ul class="rows">${filas}</ul>${perdida ? `<div class="verdict ${perdida > 20000 ? "bad" : ""}" style="margin-top:8px">Las comisiones te costarían unos <b>${eur0(perdida)}</b> hasta los ${S.config.perfil.edadJubilacion}. Un fondo indexado suele cobrar 0,1–0,3 %; muchos planes de pensiones y fondos de gestión activa, más del 1 %.</div>` : ""}`;
+  // riesgo
+  const caida = inv.reduce((s, x) => s + x.valor * (CAIDA_MALA[x.a.clase] != null ? CAIDA_MALA[x.a.clase] : 0.3), 0), pc = c.invValor ? caida / c.invValor : 0;
+  const riesgo = `<h3 style="margin:18px 0 4px">Si llega un año muy malo</h3><div class="sub">En una crisis como la de 2008, la bolsa mundial llegó a caer en torno a un 40–50 %. Con tu cartera de hoy, podrías ver <b style="color:var(--text)">−${eur0(caida)}</b> (−${numTxt(Math.round(pc * 100))} %) durante un tiempo.</div>
+    <div class="muted" style="margin-top:6px">La regla de oro (Buffett, Bogle): si esa caída te haría vender, tienes más riesgo del que te conviene. Quien no vende recupera; quien vende en pánico, pierde. Es orientativo, según el tipo de cada activo.</div>`;
+  // bandas 5/25
+  const conObj = inv.filter((x) => x.a.objetivo > 0), suma = conObj.reduce((s, x) => s + x.a.objetivo, 0);
+  let bandas;
+  if (!conObj.length || Math.abs(suma - 1) > 0.02) bandas = `<div class="sub">Pon el <b style="color:var(--text)">peso objetivo</b> de cada inversión (en “Editar” o en Rebalanceo, que sumen 100 %) y te avisaré solo cuando haga falta reequilibrar.</div>`;
+  else {
+    const fuera = conObj.map((x) => { const w = x.valor / c.invValor, o = x.a.objetivo / suma, dif = w - o; return { x, w, o, dif, fuera: Math.abs(dif) >= 0.05 || Math.abs(dif) / o >= 0.25 }; });
+    bandas = `<ul class="rows">${fuera.map((f) => `<li class="rowi"><div class="t"><b>${esc(f.x.a.nombre)}</b><span>${numTxt(Math.round(f.w * 1000) / 10)} % ahora · objetivo ${numTxt(Math.round(f.o * 1000) / 10)} %</span></div><span class="a" style="color:${f.fuera ? "var(--warn)" : "var(--good)"}">${f.fuera ? "Fuera de banda" : "Bien"}</span></li>`).join("")}</ul>
+      <div class="muted" style="margin-top:6px">${fuera.some((f) => f.fuera) ? "Toca reequilibrar: usa el bloque Rebalanceo, mejor con tus nuevas aportaciones que vendiendo." : "No hace falta tocar nada. Reequilibrar de más solo genera costes."}</div>`;
+  }
+  el.innerHTML = comis + riesgo + `<h3 style="margin:18px 0 4px">¿Hace falta reequilibrar?</h3><div class="muted" style="margin-bottom:6px">Regla 5/25 (Larry Swedroe): solo cuando una inversión se aparta 5 puntos de su peso, o un 25 % de lo que debería pesar.</div>` + bandas;
+}
+
+/* --- Libertad financiera y jubilación --- */
+function prng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const _mc = {};
+function montecarlo(aportMes, nSim = 2000) {
+  const key = JSON.stringify([aportMes, nSim, S.config.perfil, r2(calcCartera().invValor)]);
+  if (_mc[key]) return _mc[key];
+  const res = montecarloCalc(aportMes, nSim);
+  if (Object.keys(_mc).length > 200) for (const k in _mc) delete _mc[k];
+  return (_mc[key] = res);
+}
+function montecarloCalc(aportMes, nSim) {
+  const p = S.config.perfil, R = RIESGO[p.riesgo] || RIESGO.Moderado, inf = p.inflacion || 0.025;
+  const n = Math.max(0, p.edadJubilacion - p.edad), N = Math.max(1, p.esperanzaVida - p.edadJubilacion);
+  const cap0 = calcCartera().invValor, retiro = Math.max(0, p.ingresosDeseados - (p.pensionEstimada || 0));
+  const rnd = prng(12345); let exitos = 0; const finales = [], dura = [];
+  const normal = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  for (let s = 0; s < nSim; s++) {
+    let c = cap0, ok = true, edadFin = p.esperanzaVida;
+    for (let y = 0; y < n; y++) c = c * (1 + R.mu + R.sd * normal()) + aportMes * 12 * Math.pow(1 + inf, y);
+    finales.push(c);
+    for (let y = 0; y < N; y++) { c = c * (1 + R.mu + R.sd * normal()) - retiro * Math.pow(1 + inf, n + y); if (c < 0) { ok = false; edadFin = p.edadJubilacion + y; break; } }
+    if (ok) exitos++; dura.push(edadFin);
+  }
+  finales.sort((a, b) => a - b); dura.sort((a, b) => a - b);
+  const def = Math.pow(1 + inf, n);
+  return { prob: exitos / nSim, p10: finales[Math.floor(nSim * 0.1)] / def, p50: finales[Math.floor(nSim * 0.5)] / def, p90: finales[Math.floor(nSim * 0.9)] / def, duraP10: dura[Math.floor(nSim * 0.1)], R };
+}
+function aportacionPara(prob) {
+  let lo = 0, hi = 10000;
+  if (montecarlo(hi, 600).prob < prob) return null;
+  for (let i = 0; i < 18; i++) { const mid = (lo + hi) / 2; if (montecarlo(mid, 600).prob >= prob) hi = mid; else lo = mid; }
+  return Math.ceil(hi / 10) * 10;
+}
+function anosHastaLibertad(objetivo, capital, ahorroAnual, r = 0.05) {
+  if (capital >= objetivo) return 0; if (ahorroAnual <= 0 && r <= 0) return null;
+  let c = capital, y = 0; while (c < objetivo && y < 80) { c = c * (1 + r) + ahorroAnual; y++; } return y >= 80 ? null : y;
+}
+function renderLibertad() {
+  const el = $("#libertad"); if (!el) return;
+  const p = S.config.perfil, gasto = Math.max(0, p.ingresosDeseados - (p.pensionEstimada || 0));
+  const c = calcCartera(), capital = r2(c.invValor + Math.max(0, c.liquidez - S.config.fondoObjetivo));
+  const num4 = gasto * 25, num35 = gasto / 0.035, prog = num4 ? capital / num4 : 0;
+  const ta = tasaAhorroMedia(3), ms = mesesConNomina(3), ingAnual = ms.length ? ms.reduce((s, m) => s + resumenMes(m).ingresos, 0) / ms.length * 12 : 0;
+  const ahorroAnual = ta != null ? Math.max(0, ta * ingAnual) : 0, anos = anosHastaLibertad(num4, capital, ahorroAnual);
+  const invAnual = inversionMensualActual() * 12, anosInv = anosHastaLibertad(num4, capital, invAnual);
+  el.innerHTML = `<div class="stats">${stat("Tu número de libertad", eur0(num4), "25 veces los " + eur0(gasto) + " al año que quieres")}${stat("Llevas", numTxt(Math.round(prog * 1000) / 10) + " %", eur0(capital) + " invertidos y ahorrados de más")}</div>
+    ${meter("Camino a la libertad financiera", capital, num4, "var(--brass)", { foot: anos === 0 ? "¡Ya lo has alcanzado!" : (anos != null ? "Si todo lo que ahorras (un " + numTxt(Math.round((ta || 0) * 100)) + " % de lo que ingresas) fuera a largo plazo: en unos <b style='color:var(--text)'>" + anos + " años</b>, a los " + (p.edad + anos) + "." : "Con tu ahorro actual no se alcanza.") + " Invirtiendo solo lo de ahora (" + eur0(invAnual / 12) + " al mes): " + (anosInv != null ? "unos " + anosInv + " años, a los " + (p.edad + anosInv) + "." : "no se alcanza.") + " La diferencia está en invertir lo que ahorras cuando tu colchón esté completo." })}
+    <div class="muted" style="margin-top:6px">Regla del 4 % (William Bengen, 1994; estudio Trinity, 1998): con 25 veces tu gasto anual invertido, puedes retirar un 4 % el primer año (y subirlo con la inflación) con muy poco riesgo de quedarte sin dinero en 30 años. Para jubilaciones más largas, como la tuya (${p.edadJubilacion}–${p.esperanzaVida}), muchos expertos prefieren un 3,5 %: serían ${eur0(num35)}. El ritmo supone un 5 % anual por encima de la inflación aproximadamente.</div>
+    <div class="note info" style="margin-top:10px"><span class="ico">i</span><span>La palanca más potente es la <b style="color:var(--text)">tasa de ahorro</b>: ahorrando un 20 % de lo que ganas tardarías unos 37 años en ser libre; con un 50 %, unos 17 (cálculo clásico del movimiento FIRE, con un 5 % real).</span></div>`;
+}
+function renderMontecarlo() {
+  const el = $("#jubiMC"); if (!el) return;
+  const p = S.config.perfil; if (p.edadJubilacion <= p.edad) { el.innerHTML = ""; return; }
+  const ap = inversionMensualActual(), mc = montecarlo(ap), need = mc.prob < 0.85 ? aportacionPara(0.85) : null;
+  const col = mc.prob >= 0.85 ? "var(--good)" : mc.prob >= 0.6 ? "var(--brass)" : "var(--crit)";
+  el.innerHTML = `<div class="stats">${stat("Probabilidad de éxito", `<span style="color:${col}">${mc.prob < 0.01 ? "< 1" : numTxt(Math.round(mc.prob * 100))} %</span>`, "de que tu dinero dure hasta los " + p.esperanzaVida)}${stat("A los " + p.edadJubilacion + " tendrías", eur0(mc.p50), "en euros de hoy, escenario medio")}</div>
+    <div class="muted" style="margin:8px 0 4px">Simulación de Montecarlo: 2.000 futuros posibles de los mercados con tu perfil (${esc(p.riesgo)}: ${numTxt(mc.R.mu * 100)} % de media y altibajos de ±${numTxt(mc.R.sd * 100)} % al año), invirtiendo ${eur0(ap)} al mes. En los peores (1 de cada 10) tendrías ${eur0(mc.p10)} a los ${p.edadJubilacion}${mc.duraP10 < p.esperanzaVida ? " y se acabaría a los " + mc.duraP10 : ""}; en los mejores, ${eur0(mc.p90)}.</div>
+    ${!p.pensionEstimada ? `<div class="note warn" style="margin-top:8px"><span class="ico">!</span><span>Has puesto <b style="color:var(--text)">0 € de pensión pública</b>. Si cotizas, tendrás pensión: consulta la tuya en la web de la Seguridad Social (Tu Seguridad Social → Simulador de jubilación) y ponla en Ajustes → Tú. El resultado cambia mucho.</span></div>` : ""}
+    ${need ? `<div class="verdict" style="margin:10px 0 18px">Para tener un <b>85 % de probabilidad</b> (lo que buscan los planificadores), necesitarías invertir unos <b>${eur0(need)} al mes</b>, o retrasar la jubilación, o bajar el gasto previsto.</div>` : mc.prob >= 0.85 ? `<div class="verdict good" style="margin:10px 0 18px">Vas bien: más del 85 % de los futuros simulados llegan a los ${p.esperanzaVida}.</div>` : `<div style="margin-bottom:18px"></div>`}`;
+}
+
+/* --- Impuestos: lo que pagarías si vendieras hoy --- */
+function renderFiscalExtra() {
+  const el = $("#fiscal"); if (!el) return;
+  const c = calcCartera(), vend = c.inv.filter((x) => !esPlanPensiones(x.a) && x.a.clase !== "Liquidez" && x.valorado);
+  const gan = r2(vend.reduce((s, x) => s + Math.max(0, x.ganancia), 0)), perd = r2(vend.reduce((s, x) => s + Math.min(0, x.ganancia), 0));
+  if (!vend.length) return;
+  const neta = Math.max(0, gan + perd), imp = impuestoAhorro(neta);
+  el.insertAdjacentHTML("beforeend", `<h3 style="margin:18px 0 4px">Si vendieras hoy</h3>
+    <div class="sub">Ganancias sin vender: <b style="color:var(--text)">${eur(gan)}</b>${perd ? ", pérdidas " + eur(perd) : ""}. Pagarías unos <b style="color:var(--text)">${eur0(imp)}</b> (base del ahorro 2026: 19 % hasta 6.000 €, 21 % hasta 50.000 €, 23 % hasta 200.000 €, 27 % hasta 300.000 €, 30 % más allá).</div>
+    <div class="muted" style="margin-top:6px">Trucos legales: entre fondos de inversión puedes hacer <b>traspasos</b> sin pagar impuestos (no vale para acciones ni ETF). Si un año vendes con ganancia, vender también lo que va en pérdidas lo compensa; y las pérdidas que no compenses se pueden usar los 4 años siguientes. Confírmalo con un asesor fiscal.</div>`);
+}
+
+/* --- Inicio: números clave --- */
+function renderClave() {
+  const el = $("#iClave"); if (!el) return;
+  const m = hoy().slice(0, 7), ta = tasaAhorro(m), tam = tasaAhorroMedia(3), vh = valorHora();
+  const liq = calcCartera().liquidez, ese = gastoEsencialMes(), mc = ese ? liq / ese : null;
+  const p = S.config.perfil, num = Math.max(0, p.ingresosDeseados - (p.pensionEstimada || 0)) * 25, c = calcCartera(), cap = c.invValor + Math.max(0, c.liquidez - S.config.fondoObjetivo);
+  let fl = null; try { if (S.movimientos.some((x) => x.tipo === "nomina")) fl = flujo30(); } catch (e) {}
+  el.innerHTML = `<div class="stats">
+    ${stat("Tasa de ahorro", ta != null ? numTxt(Math.round(ta * 100)) + " %" : "—", tam != null ? "media 3 meses: " + numTxt(Math.round(tam * 100)) + " % · bien si pasa del 20 %" : "lo que guardas de lo que ingresas")}
+    ${stat("Colchón", mc != null ? numTxt(Math.floor(mc * 10) / 10) + " meses" : "—", "de gastos esenciales · objetivo " + MESES_COLCHON)}
+    ${stat("Próximos 30 días", fl ? `<span style="color:${fl.min < 0 ? "var(--crit)" : "var(--text)"}">${eur0(fl.min)}</span>` : "—", fl ? "lo más bajo, el " + fechaCorta(fl.minF) : "previsión de tu cuenta")}
+    ${stat("Libertad financiera", num ? numTxt(Math.round(cap / num * 1000) / 10) + " %" : "—", num ? "de " + eur0(num) : "pon tus datos en Ajustes")}
+  </div>${vh ? `<div class="muted" style="margin-top:10px">Tu hora de trabajo vale unos <b style="color:var(--text)">${eur(vh)}</b>. Antes de una compra, piensa cuántas horas te cuesta.</div>` : ""}`;
+}
+function avisosMetodos() {
+  const out = [];
+  try { if (S.movimientos.some((x) => x.tipo === "nomina")) { const F = flujo30(); if (F.min < 0) out.push({ n: "crit", t: "Previsión: el " + fechaCorta(F.minF) + " tu cuenta bajaría a " + eur(F.min) + ". Mira “Próximos 30 días”.", go: "mes" }); } } catch (e) {}
+  const c = calcCartera(), inv = c.inv.filter((x) => x.a.ter >= 0.01);
+  if (inv.length) out.push({ n: "info", t: "Comisiones altas (1 % o más) en " + inv.map((x) => x.a.nombre).join(", ") + ". Mira cuánto te cuestan a largo plazo en Patrimonio.", go: "patrimonio" });
+  return out;
+}
+document.addEventListener("click", (e) => {
+  const ea = e.target.closest("[data-editact]");
+  if (ea) { const inp = document.querySelector(`[data-act="${ea.dataset.editact}"][data-k="ter"]`), det = inp && inp.closest("details"); if (det) { det.open = true; inp.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => inp.focus(), 400); } return; }
+  const t = e.target.closest("[data-fondoobj]"); if (!t) return;
+  S.config.fondoObjetivo = Number(t.dataset.fondoobj); save(); render(); toast("Objetivo del fondo: " + eur0(S.config.fondoObjetivo));
+});
 
 /* ---------- 16. TOOLTIP ---------- */
 const tip = $("#tip");
