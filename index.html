@@ -507,6 +507,7 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
 
   <!-- ================= PATRIMONIO ================= -->
   <section id="v-patrimonio" class="view hidden">
+    <section class="block wide hidden" id="revAnualW"><h2>Revisión de fin de año</h2><div class="muted" style="margin:-4px 0 10px">Lo que hacen los inversores ordenados cada diciembre. Toca cada paso para ir a él.</div><div id="revAnual"></div></section>
     <section class="block"><h2>Tus inversiones</h2><div class="stats" id="pfKpis"></div><div class="muted" id="pfNote" style="margin-top:10px"></div></section>
     <section class="block"><h2>Evolución del patrimonio</h2><div id="pfEvo"></div></section>
     <section class="block"><h2>Tu colchón de seguridad</h2><div id="seguridad"></div></section>
@@ -518,6 +519,8 @@ body.privado .hero-num,body.privado .hero-sub b,body.privado .stat .v,body.priva
     </section>
     <section class="block"><h2>Rebalanceo</h2><div class="muted" style="margin:-4px 0 12px">Cuánto meter en cada inversión para acercarte a tus pesos objetivo.</div><div id="rebal"></div></section>
     <section class="block"><h2>Inversión inteligente</h2><div class="muted" style="margin:-4px 0 12px">Comisiones, riesgo y equilibrio de tu cartera, con los métodos que usan los grandes inversores.</div><div id="invInt"></div></section>
+    <section class="block wide"><h2>Tu perfil y tu reparto de referencia</h2><div class="muted" style="margin:-4px 0 12px">En qué tipo de activos invertir y en qué porcentaje, según tu edad y lo que soportas. Orientativo: la decisión es tuya.</div><div id="perfilInv"></div></section>
+    <section class="block"><h2>Análisis de tus activos</h2><div id="analisis"></div></section>
     <section class="block"><h2>Deudas y bienes</h2><div id="deudas"></div></section>
     <section class="block"><h2>¿Amortizar o invertir?</h2><div id="amort"></div></section>
     <section class="block"><h2>Impuestos de este año</h2><div id="fiscal"></div></section>
@@ -1140,7 +1143,17 @@ function rebalanceo(aport, vender) {
       else { pos.forEach((f) => { f.op = f.ideal - f.actual; }); const resto = aport - sp; filas.forEach((f) => { f.op += resto * f.w; }); }
     }
   }
-  filas.forEach((f) => { f.op = r2(f.op); f.despues = r2(f.actual + f.op); });
+  if (vender) {
+    // un plan de pensiones no se puede vender: se queda como está y el resto se reparte entre los demás
+    for (let it = 0; it < 5; it++) {
+      const nuevos = filas.filter((f) => !f.bloq && f.op < 0 && vehiculoDe(f.x.a) === "Plan de pensiones"); if (!nuevos.length) break;
+      nuevos.forEach((f) => { f.bloq = true; f.op = 0; });
+      const libres = filas.filter((f) => !f.bloq), fijo = filas.filter((f) => f.bloq).reduce((s, f) => s + f.actual, 0), sw = libres.reduce((s, f) => s + f.w, 0) || 1;
+      libres.forEach((f) => { f.op = (total - fijo) * f.w / sw - f.actual; });
+    }
+  }
+  filas.forEach((f) => { f.op = r2(f.op); f.despues = r2(f.actual + f.op);
+    if (f.op < -0.5 && !f.bloq) { const v = vehiculoDe(f.x.a); f.traspaso = TRASPASABLE.has(v); f.ganVenta = f.x.valor > 0 ? r2(Math.max(0, f.x.ganancia) * (-f.op) / f.x.valor) : 0; } });
   const totDesp = filas.reduce((s, f) => s + f.despues, 0) || 1;
   filas.forEach((f) => { f.pesoAntes = base ? f.actual / base : 0; f.pesoDesp = f.despues / totDesp; });
   return { filas, total: r2(total), base, sumaObj: suma };
@@ -1794,6 +1807,7 @@ function renderPatrimonio() {
       : `<div class="sub">Aún no hay inversiones con valor.</div>`);
   renderRebalanceo();
   renderDeudas();
+  renderRevisionAnual(); renderPerfil(); renderAnalisis();
   renderFiscal(); renderFiscalExtra(); renderSeguridad(); renderInvInteligente(); renderAmortizar(); renderLibertad(); renderMontecarlo();
 
   $("#btnCotiz").classList.toggle("hidden", !S.cartera.activos.some((a) => a.modo === "cotiza" && a.ticker));
@@ -1837,8 +1851,10 @@ function renderRebalanceo() {
   el.innerHTML += `<div class="row"><div><label>Aportación nueva (€)</label><input id="rbAport" inputmode="decimal" value="${numTxt(aport)}"></div>
       <div style="display:flex;align-items:flex-end"><label class="chk" style="margin:0 0 12px"><input type="checkbox" id="rbVender" ${vender ? "checked" : ""}> Permitir vender</label></div></div>
     <ul class="rows">${rb.filas.map((f) => `<li class="rowi"><div class="t"><b>${esc(f.x.a.nombre)}</b><span>${pct(f.pesoAntes)} ahora → ${pct(f.pesoDesp)} (objetivo ${pct(f.w, 0)})</span></div>
-      <span class="a" style="color:${f.op > 0.5 ? "var(--good)" : f.op < -0.5 ? "var(--crit)" : "var(--muted)"}">${f.op > 0.5 ? "Meter " + eur(f.op) : f.op < -0.5 ? "Sacar " + eur(-f.op) : "Nada"}</span></li>`).join("")}</ul>
-    <div class="muted" style="margin-top:8px">Calculado sobre las inversiones que tienen peso objetivo. ${vender ? "Con ventas, la cartera queda exactamente en tus pesos objetivo." : "Sin vender: la aportación va a lo que está por debajo de su objetivo."}${Math.abs(rb.sumaObj - 1) > 0.005 ? " Tus pesos suman " + pct(rb.sumaObj, 0) + "; se reparten en proporción." : ""}</div>`;
+      <span class="a" style="color:${f.op > 0.5 ? "var(--good)" : f.op < -0.5 ? "var(--crit)" : "var(--muted)"}">${f.op > 0.5 ? "Meter " + eur(f.op) : f.op < -0.5 ? "Sacar " + eur(-f.op) : "Nada"}</span></li>
+      ${f.bloq ? `<li class="muted" style="padding:0 0 10px">Un plan de pensiones no se vende: para bajarlo, deja de aportarle o mueve dinero a otro plan.</li>` : ""}
+      ${f.op < -0.5 && !f.bloq ? `<li class="muted" style="padding:0 0 10px">${f.traspaso ? "Hazlo con un <b>traspaso</b> a otro fondo: 0 € de impuestos." : f.ganVenta > 0 ? "Venderlo genera ~" + eur0(f.ganVenta) + " de ganancia: pagarías unos " + eur0(impuestoAhorro(f.ganVenta)) + " de impuestos." : "Sin ganancia: no pagarías impuestos."}</li>` : ""}`).join("")}</ul>
+    <div class="muted" style="margin-top:8px">Calculado sobre las inversiones que tienen peso objetivo. ${vender ? (rb.filas.some((f) => f.bloq) ? "Con ventas, excepto el plan de pensiones, que no se puede vender." : "Con ventas, la cartera queda exactamente en tus pesos objetivo.") : "Sin vender: la aportación va a lo que está por debajo de su objetivo."}${Math.abs(rb.sumaObj - 1) > 0.005 ? " Tus pesos suman " + pct(rb.sumaObj, 0) + "; se reparten en proporción." : ""}</div>`;
 }
 function htmlBienes() {
   const bs = S.bienes || [];
@@ -1942,6 +1958,7 @@ function formActivo(a) {
       <div><label>Desde (aprox.)</label><input type="date" data-act="${a.id}" data-k="fechaIni" value="${a.inicio.fecha || ""}"></div></div>`}
     ${a.valoraciones.length && !cot ? `<div class="muted" style="margin-bottom:10px">Valores: ${[...a.valoraciones].sort((p, q) => q.fecha.localeCompare(p.fecha)).slice(0, 5).map((v) => fechaCorta(v.fecha) + " " + eur0(v.valor)).join(", ")}. <button class="link" data-undoval="${a.id}">Quitar el último</button></div>` : ""}
     ${(a.operaciones || []).length ? `<div class="muted" style="margin-bottom:10px">Operaciones: ${[...a.operaciones].sort((p, q) => q.fecha.localeCompare(p.fecha)).map((o) => `${fechaCorta(o.fecha)} ${o.tipo} ${numTxt(o.titulos)} × ${numTxt(o.precio)} <button class="x" style="font-size:14px" data-delop="${a.id}|${o.id}">×</button>`).join(" · ")}</div>` : ""}
+    ${a.clase !== "Liquidez" ? `<div class="field"><label>Tipo de producto</label><select data-act="${a.id}" data-k="vehiculo">${VEHICULOS.map((v) => `<option ${v === vehiculoDe(a) ? "selected" : ""}>${v}</option>`).join("")}</select></div>` : ""}
     ${a.clase !== "Liquidez" ? `<div class="field"><label>Comisión anual total (%)</label><input data-act="${a.id}" data-k="ter" inputmode="decimal" value="${a.ter != null ? numTxt(Math.round(a.ter * 10000) / 100) : ""}" placeholder="Ej. 0,2 (míralo en la ficha del producto)"></div>` : ""}
     ${a.clase !== "Liquidez" && !cot ? `<label class="chk" style="margin:0 0 12px"><input type="checkbox" data-act="${a.id}" data-k="fiscal" ${esPlanPensiones(a) ? "checked" : ""}> Es un plan de pensiones (desgrava en la renta)</label>` : ""}
     <button class="btn sm danger" data-delact="${a.id}">Quitar activo</button>`;
@@ -2358,6 +2375,7 @@ document.addEventListener("change", (e) => {
     else if (k === "aportado") a.inicio.aportado = optNum(t.value) || 0;
     else if (k === "objetivo") a.objetivo = (optNum(t.value) || 0) / 100;
     else if (k === "fiscal") a.fiscal = t.checked ? "pp" : "no";
+    else if (k === "vehiculo") return;
     else if (k === "ter") { const v = optNum(t.value); a.ter = v == null || isNaN(v) ? null : v / 100; }
     save(); render();
     if (k === "ticker" && a.ticker) actualizarCotizaciones(true);
@@ -4007,6 +4025,164 @@ document.addEventListener("click", (e) => {
   if (ea) { const inp = document.querySelector(`[data-act="${ea.dataset.editact}"][data-k="ter"]`), det = inp && inp.closest("details"); if (det) { det.open = true; inp.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => inp.focus(), 400); } return; }
   const t = e.target.closest("[data-fondoobj]"); if (!t) return;
   S.config.fondoObjetivo = Number(t.dataset.fondoobj); save(); render(); toast("Objetivo del fondo: " + eur0(S.config.fondoObjetivo));
+});
+
+/* ---------- 15j. TU PERFIL, TU CARTERA DE REFERENCIA, ANÁLISIS DE ACTIVOS Y REVISIÓN DE FIN DE AÑO ----------
+   Orientativo y educativo: la app no recomienda productos concretos.
+   · Perfil: cuestionario de tolerancia al riesgo (como los test de idoneidad de los bancos).
+   · Reparto por edad: senda de los fondos de ciclo de vida de Vanguard (90 % bolsa hasta 25 años antes de jubilarse,
+     ~50 % al jubilarse, ~30 % unos 7 años después), ajustada por tu perfil. */
+
+const VEHICULOS = ["Sin definir", "Fondo indexado", "Fondo de gestión activa", "Roboadvisor (fondos)", "ETF", "Acciones", "Plan de pensiones", "Cuenta / depósito", "Otro"];
+const TRASPASABLE = new Set(["Fondo indexado", "Fondo de gestión activa", "Roboadvisor (fondos)"]);
+function vehiculoDe(a) {
+  if (a.vehiculo && a.vehiculo !== "Sin definir") return a.vehiculo;
+  if (esPlanPensiones(a)) return "Plan de pensiones";
+  if (a.clase === "Liquidez") return "Cuenta / depósito";
+  if (/robo|indexa|finizens|inbestme|myinvestor cartera/i.test(a.nombre)) return "Roboadvisor (fondos)";
+  return "Sin definir";
+}
+
+/* --- Perfil de inversor --- */
+const PREGUNTAS = [
+  { k: "caida", t: "Si tus inversiones cayeran un 30 % en pocos meses, ¿qué harías?", o: [["Vendería todo para no perder más", 0], ["Vendería una parte", 1], ["Esperaría sin tocar nada", 2], ["Aprovecharía para meter más", 3]] },
+  { k: "ingresos", t: "¿Cómo son tus ingresos?", o: [["Inseguros: podría quedarme sin ellos", 0], ["Variables, pero con trabajo estable", 1], ["Estables y seguros", 2]] },
+  { k: "experiencia", t: "¿Cuánta experiencia tienes invirtiendo?", o: [["Ninguna", 0], ["Algo: tengo fondos o un plan", 1], ["Bastante: he vivido caídas fuertes sin vender", 2]] },
+  { k: "objetivo", t: "¿Qué buscas sobre todo?", o: [["No perder dinero aunque gane poco", 0], ["Un equilibrio entre crecer y no sufrir", 1], ["Que crezca lo máximo a largo plazo", 2]] },
+];
+function perfilCalculado() {
+  const q = S.config.perfil.cuestionario || {};
+  if (PREGUNTAS.some((p) => q[p.k] == null)) return null;
+  const pts = PREGUNTAS.reduce((s, p) => s + q[p.k], 0) + (calcCartera().liquidez >= gastoEsencialMes() * 3 ? 1 : 0);   // máx 10
+  return pts <= 3 ? "Conservador" : pts <= 5 ? "Moderado" : pts <= 8 ? "Dinámico" : "Agresivo";
+}
+/* % en bolsa (renta variable) de referencia según años hasta jubilarte y perfil */
+function bolsaReferencia() {
+  const p = S.config.perfil, anos = p.edadJubilacion - p.edad;
+  let rv = anos >= 25 ? 0.9 : anos >= 0 ? 0.5 + 0.4 * anos / 25 : Math.max(0.3, 0.5 - 0.2 * Math.min(7, -anos) / 7);
+  const aj = { Conservador: -0.25, Moderado: -0.1, "Dinámico": 0, Agresivo: 0.05 }[p.riesgo] ?? -0.1;
+  return Math.round(Math.max(0.15, Math.min(1, rv + aj)) * 20) / 20;   // en pasos de 5 %
+}
+function carteraPorClase() {
+  const c = calcCartera(), out = { rv: 0, rf: 0, mixto: 0, otro: 0 };
+  for (const x of c.inv) { const k = x.a.clase === "Renta variable" ? "rv" : x.a.clase === "Renta fija" ? "rf" : x.a.clase === "Mixto" ? "mixto" : "otro"; out[k] += x.valor; }
+  const tot = c.invValor || 1;
+  return { ...out, tot, pctRV: (out.rv + out.mixto * 0.5) / tot };
+}
+function renderPerfil() {
+  const el = $("#perfilInv"); if (!el) return;
+  const p = S.config.perfil, q = p.cuestionario || {}, calc = perfilCalculado();
+  const preguntas = PREGUNTAS.map((pr) => `<div class="field"><label>${pr.t}</label><select data-perfq="${pr.k}"><option value="">Elige…</option>${pr.o.map(([t, v]) => `<option value="${v}" ${q[pr.k] === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>`).join("");
+  let h = `<details ${calc ? "" : "open"}><summary>${calc ? "Tu perfil: <b style='color:var(--text)'>" + calc + "</b> (cambiar respuestas)" : "Responde 4 preguntas para conocer tu perfil"}</summary><div style="margin-top:10px">${preguntas}</div></details>`;
+  if (calc && calc !== p.riesgo) h += `<div class="note warn" style="margin-top:8px"><span class="ico">!</span><span>Tus respuestas indican un perfil <b style="color:var(--text)">${calc}</b>, pero en Ajustes tienes “${esc(p.riesgo)}”. <button class="link" data-usarperfil="${calc}">Usar ${calc}</button></span></div>`;
+  const rv = bolsaReferencia(), act = carteraPorClase(), anos = p.edadJubilacion - p.edad;
+  h += `<h3 style="margin:18px 0 4px">Reparto de referencia para ti</h3>
+    <div class="muted" style="margin-bottom:8px">Te quedan ${anos} años para jubilarte y tu perfil es ${esc(p.riesgo)}. Los fondos de ciclo de vida de Vanguard mantienen un 90 % en bolsa hasta 25 años antes de la jubilación, bajan a un 50 % al jubilarse y a un 30 % unos 7 años después. Ajustado a tu perfil:</div>
+    <div class="compo" style="height:10px;margin:6px 0 8px"><span style="flex:${rv};background:var(--c4)"></span><span style="flex:${1 - rv};background:var(--c1)"></span></div>
+    <div class="compo-leg"><div><span class="sw" style="background:var(--c4)"></span>Bolsa (renta variable)<b>${numTxt(rv * 100)} %</b></div><div><span class="sw" style="background:var(--c1)"></span>Renta fija<b>${numTxt(Math.round((1 - rv) * 100))} %</b></div></div>
+    <div class="sub" style="margin-top:10px">Tu cartera hoy: <b style="color:var(--text)">${numTxt(Math.round(act.pctRV * 100))} % en bolsa</b>${act.otro ? " (hay activos sin tipo definido: ponlo en Editar)" : ""}. ${Math.abs(act.pctRV - rv) < 0.1 ? "Está en línea con la referencia." : act.pctRV > rv ? "Tienes más riesgo que la referencia: si quieres acercarte, dirige tus próximas aportaciones a renta fija." : "Tienes menos bolsa que la referencia: a tu edad, eso suele significar menos crecimiento a largo plazo."}</div>
+    <div class="muted" style="margin-top:6px">El fondo de emergencia y el dinero de tus gastos previstos (renta, fachada) van aparte, en liquidez: no se invierten en bolsa.</div>`;
+  // propuesta de pesos sobre tus activos
+  const inv = calcCartera().inv, rvA = inv.filter((x) => x.a.clase === "Renta variable" || x.a.clase === "Mixto"), rfA = inv.filter((x) => x.a.clase === "Renta fija");
+  if (inv.length) {
+    const prop = {};
+    const reparte = (L, peso) => { const tot = L.reduce((s, x) => s + x.valor, 0) || L.length; L.forEach((x) => { prop[x.a.id] = (prop[x.a.id] || 0) + peso * ((tot === L.length ? 1 : x.valor) / tot); }); };
+    if (rfA.length) { reparte(rvA, rv); reparte(rfA, 1 - rv); } else reparte(rvA.length ? rvA : inv, 1);
+    h += `<h3 style="margin:18px 0 4px">Pesos que te propongo con lo que ya tienes</h3>
+      <ul class="rows">${inv.map((x) => `<li class="rowi"><div class="t"><b>${esc(x.a.nombre)}</b><span>${esc(x.a.clase)} · ahora ${numTxt(Math.round(x.valor / (calcCartera().invValor || 1) * 100))} %</span></div><span class="a">${numTxt(Math.round((prop[x.a.id] || 0) * 100))} %</span></li>`).join("")}</ul>
+      ${!rfA.length ? `<div class="note info" style="margin-top:8px"><span class="ico">i</span><span>No tienes ningún activo de <b style="color:var(--text)">renta fija</b>. Para seguir la referencia (${numTxt(Math.round((1 - rv) * 100))} %), tendrías que añadir uno: por ejemplo, un fondo indexado de renta fija global o un fondo monetario. Elige el producto con tu banco o un asesor y compáralo en “Analizar un producto”. Mientras tanto, la propuesta reparte todo entre lo que tienes.</span></div>` : ""}
+      <div class="btns" style="margin-top:10px"><button class="btn sm gold" data-usarpesos='${JSON.stringify(Object.fromEntries(Object.entries(prop).map(([k, v]) => [k, Math.round(v * 1000) / 1000])))}'>Usar como pesos objetivo</button></div>
+      <div class="muted" style="margin-top:6px">Reparto dentro de cada tipo en proporción a lo que ya tienes. Puedes cambiarlo a mano en Rebalanceo.</div>`;
+  }
+  el.innerHTML = h;
+}
+
+/* --- Análisis de cada activo --- */
+function analisisActivo(x) {
+  const a = x.a, v = vehiculoDe(a), ter = a.ter, out = [];
+  const ok = (t) => out.push(["good", t]), mal = (t) => out.push(["crit", t]), ojo = (t) => out.push(["warn", t]);
+  if (ter == null) ojo("Falta su comisión anual: añádela en Editar.");
+  else if (ter <= 0.003) ok("Comisión muy baja (" + numTxt(Math.round(ter * 10000) / 100) + " %).");
+  else if (ter < 0.008) ojo("Comisión media (" + numTxt(Math.round(ter * 10000) / 100) + " %): hay alternativas indexadas más baratas.");
+  else mal("Comisión alta (" + numTxt(Math.round(ter * 10000) / 100) + " %): a largo plazo se come una parte grande de lo que ganas.");
+  if (v === "Plan de pensiones") { ok("Desgrava en la renta (hasta 1.500 € al año)."); ojo("El dinero queda bloqueado hasta la jubilación (salvo casos y aportaciones con más de 10 años). Al sacarlo tributa como sueldo."); }
+  if (TRASPASABLE.has(v)) ok("Puedes cambiar a otro fondo con un traspaso sin pagar impuestos.");
+  if (v === "ETF" || v === "Acciones") ojo("Al venderlo pagas impuestos por la ganancia: no admite traspasos.");
+  if (v === "Fondo de gestión activa") ojo("La mayoría de los fondos de gestión activa no baten a su índice a largo plazo después de comisiones (informes SPIVA).");
+  if (v === "Sin definir") ojo("Indica qué tipo de producto es (en Editar) para analizarlo mejor.");
+  if (x.tir != null && x.dias > 365) (x.tir >= 0.05 ? ok : x.tir >= 0 ? ojo : mal)("Rentabilidad anual desde que inviertes: " + sPct(x.tir) + ".");
+  if (a.clase === "Sin definir") ojo("Sin tipo de activo: indica si es renta variable, fija o mixto.");
+  const c = calcCartera(); if (c.invValor && x.valor / c.invValor > 0.6 && v !== "Roboadvisor (fondos)" && v !== "Fondo indexado") ojo("Pesa más del 60 % de tu cartera: depende mucho de un solo producto.");
+  return { v, puntos: out };
+}
+function renderAnalisis() {
+  const el = $("#analisis"); if (!el) return;
+  const inv = calcCartera().inv;
+  el.innerHTML = (inv.length ? inv.map((x) => { const A = analisisActivo(x); return `<div class="asset" style="padding-bottom:12px"><div class="asset-h"><b>${esc(x.a.nombre)}</b><span class="v">${eur0(x.valor)}</span></div>
+    <div class="muted" style="margin-bottom:6px">${esc(A.v)} · ${esc(x.a.clase)}</div>
+    ${A.puntos.map(([n, t]) => `<div class="meter-f" style="margin:4px 0"><span class="st ${n}"><i>${n === "good" ? "✓" : "!"}</i></span> ${t}</div>`).join("")}</div>`; }).join("") : `<div class="sub">Añade tus inversiones para analizarlas.</div>`)
+    + `<button class="btn sm" id="btnComparar" style="margin-top:12px">Analizar un producto</button>
+    <div class="muted" style="margin-top:8px">Para elegir un producto mira, por este orden: que sea muy diversificado (miles de empresas de todo el mundo), comisión baja, que admita traspasos si es un fondo, y su historial frente a su índice. La app te ayuda a comparar, pero la elección es tuya: si dudas, consulta a un asesor financiero independiente.</div>`;
+  const b = $("#btnComparar"); if (b) b.onclick = hojaComparar;
+}
+function hojaComparar() {
+  const inv = calcCartera().inv;
+  abrirHoja(`<h2>Analizar un producto</h2>
+    <div class="sub" style="margin-bottom:12px">Escribe los datos de su ficha (folleto o web de la gestora) y lo comparo con lo que ya tienes.</div>
+    <div class="field"><label>Nombre</label><input id="cpNom" placeholder="Ej. un fondo indexado MSCI World"></div>
+    <div class="row"><div><label>Tipo de producto</label><select id="cpVeh">${VEHICULOS.slice(1).map((v) => `<option>${v}</option>`).join("")}</select></div><div><label>Comisión anual total (%)</label><input id="cpTer" inputmode="decimal" placeholder="0,20"></div></div>
+    <div class="row"><div><label>Compararlo con</label><select id="cpCon">${[...inv].sort((p, q) => (vehiculoDe(p.a) === "Plan de pensiones") - (vehiculoDe(q.a) === "Plan de pensiones")).map((x) => `<option value="${x.a.id}">${esc(x.a.nombre)}</option>`).join("")}</select></div><div><label>Rentabilidad anual 5 años (%, opcional)</label><input id="cpRent" inputmode="decimal" placeholder="Opcional"></div></div>
+    <div id="cpRes" class="preview"></div>`, () => {
+    const upd = () => {
+      const ter = optNum($("#cpTer").value), x = inv.find((y) => y.a.id === $("#cpCon").value), veh = $("#cpVeh").value;
+      if (!(ter >= 0) || !x) { $("#cpRes").innerHTML = "Escribe la comisión para ver la comparación."; return; }
+      const R = RIESGO[S.config.perfil.riesgo] || RIESGO.Moderado, anos = Math.max(5, S.config.perfil.edadJubilacion - S.config.perfil.edad), ap = aportacionMensualA(x.a.id);
+      const t1 = ter / 100, t0 = x.a.ter;
+      const v1 = fv(ap, x.valor, R.mu - t1, anos), v0 = t0 != null ? fv(ap, x.valor, R.mu - t0, anos) : null;
+      const vx = vehiculoDe(x.a), cambio = TRASPASABLE.has(vx) && TRASPASABLE.has(veh) ? "Podrías pasar el dinero con un <b>traspaso, sin pagar impuestos</b>." : vx === "Plan de pensiones" ? (veh === "Plan de pensiones" ? "Entre planes de pensiones se puede mover el dinero sin impuestos (movilización)." : "El dinero del plan no se puede pasar a otro tipo de producto: solo a otro plan. Podrías dirigir ahí tus aportaciones nuevas.") : "Para cambiar tendrías que vender, y pagarías impuestos por la ganancia (" + eur0(impuestoAhorro(Math.max(0, x.ganancia))) + " hoy). Puedes dirigir ahí solo tus aportaciones nuevas.";
+      $("#cpRes").innerHTML = `Con un ${numTxt(R.mu * 100)} % anual antes de comisiones, a los ${S.config.perfil.edadJubilacion} tendrías <b>${eur0(v1)}</b> con este producto` + (v0 != null ? ` frente a <b>${eur0(v0)}</b> con ${esc(x.a.nombre)}: <b style="color:${v1 >= v0 ? "var(--good)" : "var(--crit)"}">${v1 >= v0 ? "+" : "−"}${eur0(Math.abs(v1 - v0))}</b>.` : `. Añade la comisión de ${esc(x.a.nombre)} para compararlos.`) + `<div style="margin-top:8px">${cambio}</div>` + (veh === "Fondo de gestión activa" ? `<div class="muted" style="margin-top:6px">Ojo: la mayoría de los fondos de gestión activa no baten a su índice a largo plazo después de comisiones.</div>` : "");
+    };
+    ["#cpTer", "#cpCon", "#cpVeh"].forEach((s) => $(s).addEventListener("input", upd)); $("#cpCon").addEventListener("change", upd); upd();
+  });
+}
+
+/* --- Revisión de fin de año --- */
+function revisionAnual() {
+  const hoyF = hoy(), anio = hoyF.slice(0, 4), c = calcCartera(), inv = c.inv;
+  const viejo = inv.filter((x) => x.a.modo !== "cotiza" && (!x.last || (fechaDate(hoyF) - fechaDate(x.last.fecha)) / 864e5 > 10));
+  const suma = inv.reduce((s, x) => s + (x.a.objetivo || 0), 0), pesosOk = inv.length && Math.abs(suma - 1) < 0.02;
+  const fuera = pesosOk ? inv.filter((x) => { const w = x.valor / c.invValor, o = x.a.objetivo / suma, d = w - o; return x.a.objetivo > 0 && (Math.abs(d) >= 0.05 || Math.abs(d) / o >= 0.25); }) : [];
+  const f = fiscal(), ventasGan = (f.ventas || []).reduce((s, v) => s + (v.ganancia || 0), 0);
+  const hk = Object.keys(S.historico || {}).filter((k) => k.startsWith(anio)).sort(), ini = hk.length ? S.historico[hk[0]].total : null, ahora = foto().total;
+  return [
+    { ok: !viejo.length, t: "Actualiza el valor de tus inversiones", d: viejo.length ? "Sin actualizar en los últimos 10 días: " + viejo.map((x) => x.a.nombre).join(", ") + "." : "Todos los valores están al día.", go: "#pfList" },
+    { ok: !!perfilCalculado(), t: "Revisa tu perfil de inversor", d: perfilCalculado() ? "Perfil: " + perfilCalculado() + "." : "Responde las 4 preguntas.", go: "#perfilInv" },
+    { ok: pesosOk, t: "Fija tus pesos objetivo", d: pesosOk ? "Suman 100 %." : "Usa la propuesta o ponlos a mano (deben sumar 100 %).", go: "#perfilInv" },
+    { ok: pesosOk && !fuera.length, t: "Reequilibra si hace falta (regla 5/25)", d: !pesosOk ? "Primero fija los pesos." : fuera.length ? "Fuera de banda: " + fuera.map((x) => x.a.nombre).join(", ") + ". Usa Rebalanceo, mejor con aportaciones nuevas o traspasos." : "No hace falta tocar nada.", go: "#rebal" },
+    { ok: f.margenPP <= 0 || !f.planes.length, t: "Plan de pensiones antes del 31 de diciembre", d: f.planes.length ? (f.margenPP > 0 ? "Puedes aportar hasta " + eur0(f.margenPP) + " más y desgravarlo. Solo si no lo vas a necesitar hasta jubilarte." : "Ya has aportado el máximo deducible.") : "No tienes ningún plan marcado.", go: "#fiscal" },
+    { ok: ventasGan <= 0, t: "Compensa ganancias con pérdidas", d: ventasGan > 0 ? "Has vendido con " + eur0(ventasGan) + " de ganancia este año: si tienes algo en pérdidas, venderlo antes del 31 lo compensaría." : "No has vendido con ganancias este año: nada que compensar.", go: "#fiscal" },
+    { ok: true, t: "Mira cuánto ha crecido tu patrimonio", d: ini != null ? "Desde " + mesNombre(hk[0]) + ": " + sEur(r2(ahora - ini)) + " (de " + eur0(ini) + " a " + eur0(ahora) + ")." : "Patrimonio hoy: " + eur0(ahora) + ".", go: "#pfEvo" },
+  ];
+}
+function renderRevisionAnual() {
+  const el = $("#revAnual"), w = $("#revAnualW"); if (!el) return;
+  const md = hoy().slice(5); const temporada = md >= "11-15" || md <= "01-31";
+  w.classList.toggle("hidden", !temporada && !ui.verRevAnual); if (!temporada && !ui.verRevAnual) return;
+  const L = revisionAnual(), hechos = L.filter((x) => x.ok).length;
+  el.innerHTML = `<div class="sub" style="margin-bottom:8px">${hechos} de ${L.length} hechos.</div><ul class="rows">${L.map((x, i) => `<li class="rowi click" data-irrev="${x.go}"><span class="st ${x.ok ? "good" : "warn"}" style="min-width:24px"><i>${x.ok ? "✓" : i + 1}</i></span><div class="t"><b>${x.t}</b><span>${esc(x.d)}</span></div></li>`).join("")}</ul>`;
+}
+
+/* --- eventos --- */
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.perfq) { const q = (S.config.perfil.cuestionario = S.config.perfil.cuestionario || {}); q[t.dataset.perfq] = t.value === "" ? null : Number(t.value); const c = perfilCalculado(); if (c && !S.config.perfil.riesgoManual) S.config.perfil.riesgo = c; save(); render(); }
+  if (t.dataset.act && t.dataset.k === "vehiculo") { const a = activo(t.dataset.act); if (a) { a.vehiculo = t.value; if (t.value === "Plan de pensiones") a.fiscal = "pp"; save(); render(); } }
+});
+document.addEventListener("click", (e) => {
+  const up = e.target.closest("[data-usarperfil]"); if (up) { S.config.perfil.riesgo = up.dataset.usarperfil; save(); render(); return toast("Perfil: " + up.dataset.usarperfil); }
+  const us = e.target.closest("[data-usarpesos]");
+  if (us) { const P = JSON.parse(us.dataset.usarpesos); for (const a of S.cartera.activos) if (a.clase !== "Liquidez") a.objetivo = P[a.id] || 0; save(); render(); return toast("Pesos objetivo guardados"); }
+  const ir = e.target.closest("[data-irrev]"); if (ir) { const el = document.querySelector(ir.dataset.irrev); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }
 });
 
 /* ---------- 16. TOOLTIP ---------- */
