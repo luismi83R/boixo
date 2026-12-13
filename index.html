@@ -852,6 +852,14 @@ function calcularReparto(base, c = S.config, fut = 0) {
 const SIGNO = { nomina: 1, ingreso: 1, gasto: -1, ahorro: -1, inversion: -1, retirada: 1, traspaso: 0, uso: 1, ajustep: 1, ajusten: -1 };
 const TIPO_TXT = { nomina: "Nómina", ingreso: "Ingreso", gasto: "Gasto", ahorro: "A ahorro", inversion: "Inversión", retirada: "Sacado de ahorro", traspaso: "Traspaso", uso: "Usado de lo apartado", ajustep: "Ajuste con el banco", ajusten: "Ajuste con el banco" };
 const movsMes = (m) => S.movimientos.filter((x) => x.fecha.slice(0, 7) === m);
+/* Lo que sacas de tus ahorros ANTES de cobrar la nómina cubre el mes anterior, no el nuevo */
+const fechaNomina = (m) => movsMes(m).filter((x) => x.tipo === "nomina").map((x) => x.fecha).sort()[0] || null;
+function mesDeRetirada(x) {
+  const m = x.fecha.slice(0, 7);
+  if (x.mesPres) return x.mesPres;
+  const fn = fechaNomina(m);
+  return fn && x.fecha < fn ? addMes(m, -1) : m;
+}
 
 function resumenMes(m) {
   const mv = movsMes(m);
@@ -866,7 +874,7 @@ function resumenMes(m) {
   const gastoPer = sum((x) => x.tipo === "gasto" && x.cat !== "necesidades" && x.cat !== "proyecto" && x.cat !== "previsto");
   const usos = sum((x) => x.tipo === "uso");
   const apartadoFut = sum((x) => x.tipo === "ahorro" && x.cat === "futuro");
-  const ahorro = sum((x) => x.tipo === "ahorro" && x.cat !== "futuro"), inversion = sum((x) => x.tipo === "inversion"), retiradas = sum((x) => x.tipo === "retirada");
+  const ahorro = sum((x) => x.tipo === "ahorro" && x.cat !== "futuro"), inversion = sum((x) => x.tipo === "inversion"), retiradas = r2(S.movimientos.filter((x) => x.tipo === "retirada" && x.fecha.slice(0, 7) >= addMes(m, -1) && x.fecha.slice(0, 7) <= addMes(m, 1) && mesDeRetirada(x) === m).reduce((a, x) => a + x.importe, 0));
   const ingresos = r2(base + otrosIngresos + ingresosProy);
   const gastos = r2(gastoNec + gastoPer + gastoProy + gastoPrev);
   const saldoMes = r2(ingresos - gastos - ahorro - inversion - apartadoFut + retiradas + usos);
@@ -1567,7 +1575,7 @@ function renderMovs() {
   const mv = movsMes(ui.mes).sort((a, b) => b.fecha.localeCompare(a.fecha));
   $("#movs").innerHTML = mv.length ? mv.map((x) => {
     const s = SIGNO[x.tipo];
-    return `<li class="rowi click" data-editmov="${x.id}"><div class="t"><b>${esc(x.concepto)}</b><span>${fechaCorta(x.fecha)} · ${x.tipo === "gasto" ? "" : TIPO_TXT[x.tipo]}${etiquetaMov(x) ? (x.tipo === "gasto" ? "" : " · ") + esc(etiquetaMov(x)) : ""}${x.importado ? " · del banco" : ""}</span></div>
+    return `<li class="rowi click" data-editmov="${x.id}"><div class="t"><b>${esc(x.concepto)}</b><span>${fechaCorta(x.fecha)} · ${x.tipo === "gasto" ? "" : TIPO_TXT[x.tipo]}${etiquetaMov(x) ? (x.tipo === "gasto" ? "" : " · ") + esc(etiquetaMov(x)) : ""}${x.importado ? " · del banco" : ""}${x.tipo === "retirada" && mesDeRetirada(x) !== x.fecha.slice(0, 7) ? " · cuenta en " + mesNombre(mesDeRetirada(x)) : ""}</span></div>
       <span class="a" style="color:${s > 0 ? "var(--good)" : "var(--text)"}">${s > 0 ? "+" : s < 0 ? "−" : ""}${eur(x.importe)}</span><button class="x" data-del="${x.id}" aria-label="Borrar">×</button></li>`;
   }).join("") : `<li class="sub" style="padding:6px 0">No hay movimientos en ${mesNombre(ui.mes)}.</li>`;
 }
